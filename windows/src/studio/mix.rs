@@ -47,6 +47,7 @@ pub const VOICE_TARGET_RMS: f32 = 0.10;
 
 /// Volume intégré cible (-16 LUFS) et plafond crête réelle (<= -1 dBFS).
 pub const TARGET_LUFS: f64 = -16.0;
+#[cfg(test)]
 pub const MAX_TRUE_PEAK_DBFS: f64 = -1.0;
 
 // Marge de sécurité du limiteur (-1,5 dBFS, alignée sur proto_mixage.py `TP=-1.5`)
@@ -151,6 +152,8 @@ pub struct MixProgress {
     pub total: u32,
 }
 
+// Résultat diagnostique détaillé du mixage (les mesures et repères complets sont vérifiés en tests).
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct MixResult {
     pub output_wav: PathBuf,
@@ -1330,6 +1333,7 @@ fn write_wav_header<W: Write>(
 
 /// Estimation majorée de la mémoire vive utilisée par le mixeur en flux continu,
 /// indépendante de la durée totale de l'épisode (y compris pour 1 heure avec 4 nappes).
+#[cfg(test)]
 pub fn streaming_ram_bound_bytes(simultaneous_beds: usize) -> usize {
     let block_buffers = BLOCK_FRAMES * 4 * 12; // tampons f32 + octets d'un bloc
     let duck_ring = DUCK_WINDOW_FRAMES * 4;

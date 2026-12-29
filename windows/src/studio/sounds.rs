@@ -33,6 +33,7 @@ pub const SYNTH_PEAK_CEILING: f32 = 0.92;
 const SUPPORTED_USER_EXTS: [&str; 4] = ["wav", "mp3", "flac", "ogg"];
 
 /// Retourne la liste des sons intégrés du catalogue PodVault Studio.
+#[cfg(test)]
 pub fn catalogue() -> Vec<SoundInfo> {
     BUILTIN_SOUNDS
         .iter()

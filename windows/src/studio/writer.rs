@@ -252,10 +252,6 @@ impl PreparedSources {
     pub fn has_documentary_source(&self) -> bool {
         self.items.iter().any(|s| s.kind != SourceKind::Topic)
     }
-
-    pub fn total_chars(&self) -> usize {
-        self.items.iter().map(|s| s.content.chars().count()).sum()
-    }
 }
 
 /// Dernière réplique conservée pour assurer un enchaînement naturel entre chapitres.
@@ -445,6 +441,7 @@ pub fn prepare_sources(
 }
 
 /// Génère le plan JSON d'un épisode seul ou d'une série à partir des réglages et sources.
+#[cfg(test)]
 pub fn plan_series(
     engine: &dyn TextEngine,
     settings: &ProjectSettings,
@@ -815,6 +812,7 @@ pub fn normalize_script(
 }
 
 /// Exporte la transcription d'un épisode au format Markdown (fonction pure).
+#[cfg(test)]
 pub fn export_transcript_markdown(script: &EpisodeScript, participants: &[Participant]) -> String {
     let speaker_names = build_speaker_name_map(participants);
     let mut out = String::new();

@@ -4,7 +4,7 @@ use chrono::Utc;
 use std::collections::VecDeque;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -41,11 +41,16 @@ pub struct JobContext<'a> {
     job_id: i64,
     store: &'a StudioStore,
     stop: &'a AtomicU8,
+    stop_flag: &'a AtomicBool,
 }
 
 impl<'a> JobContext<'a> {
     pub fn job_id(&self) -> i64 {
         self.job_id
+    }
+
+    pub fn store(&self) -> &'a StudioStore {
+        self.store
     }
 
     pub fn report_progress(&self, step: &str, done: u32, total: u32) -> Result<(), String> {
@@ -69,6 +74,16 @@ impl<'a> JobContext<'a> {
             .map_err(|e| format!("Impossible d'effacer le point de reprise : {e}"))
     }
 
+    /// Drapeau atomique passé directement aux moteurs (voix, mixage) sans fil d'attente active.
+    /// Passe à `true` dès qu'une pause ou une annulation est demandée.
+    pub fn stop_flag(&self) -> &'a AtomicBool {
+        self.stop_flag
+    }
+
+    pub fn is_stopping(&self) -> bool {
+        self.stop_flag.load(Ordering::Acquire)
+    }
+
     pub fn stop_request(&self) -> Option<StopRequest> {
         decode_stop(self.stop.load(Ordering::Acquire))
     }
@@ -85,6 +100,7 @@ impl<'a> JobContext<'a> {
 struct ActiveJob {
     job_id: i64,
     stop: Arc<AtomicU8>,
+    stop_flag: Arc<AtomicBool>,
 }
 
 struct QueueState {
@@ -97,6 +113,7 @@ struct QueueState {
 struct QueueShared {
     state: Mutex<QueueState>,
     cv: Condvar,
+    completion_revision: AtomicU64,
 }
 
 /// File de tâches Studio exécutées une à une sur un unique fil dédié.
@@ -121,6 +138,7 @@ impl JobQueue {
                 generation: 0,
             }),
             cv: Condvar::new(),
+            completion_revision: AtomicU64::new(0),
         });
 
         let worker_shared = Arc::clone(&shared);
@@ -216,7 +234,7 @@ impl JobQueue {
 
         if let Some(active) = &state.active {
             if active.job_id == job_id {
-                request_stop(&active.stop, StopRequest::Pause);
+                request_stop(&active.stop, &active.stop_flag, StopRequest::Pause);
                 return Ok(true);
             }
         }
@@ -319,6 +337,11 @@ impl JobQueue {
             .unwrap_or(false)
     }
 
+    /// Compteur incrémenté à chaque fin d'exécution de tâche (terminée, en pause, annulée ou en échec).
+    pub fn completion_revision(&self) -> u64 {
+        self.shared.completion_revision.load(Ordering::Acquire)
+    }
+
     /// Demande l'annulation coopérative d'une tâche active, ou annule immédiatement
     /// une tâche en file d'attente ou en pause.
     pub fn cancel(&self, job_id: i64) -> Result<bool, String> {
@@ -330,7 +353,7 @@ impl JobQueue {
 
         if let Some(active) = &state.active {
             if active.job_id == job_id {
-                request_stop(&active.stop, StopRequest::Cancel);
+                request_stop(&active.stop, &active.stop_flag, StopRequest::Cancel);
                 return Ok(true);
             }
         }
@@ -404,6 +427,7 @@ impl JobQueue {
     }
 
     /// Attend que la file n'ait plus aucune tâche active ni en attente.
+    #[cfg(test)]
     pub fn wait_until_idle(&self, timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
         let Ok(mut state) = self.shared.state.lock() else {
@@ -431,7 +455,7 @@ impl JobQueue {
         if let Ok(mut state) = self.shared.state.lock() {
             state.shutdown = true;
             if let Some(active) = &state.active {
-                request_stop(&active.stop, StopRequest::Pause);
+                request_stop(&active.stop, &active.stop_flag, StopRequest::Pause);
             }
             self.shared.cv.notify_all();
         }
@@ -449,7 +473,7 @@ impl JobQueue {
         let stopped_in_time = if let Ok(mut state) = self.shared.state.lock() {
             state.shutdown = true;
             if let Some(active) = &state.active {
-                request_stop(&active.stop, StopRequest::Pause);
+                request_stop(&active.stop, &active.stop_flag, StopRequest::Pause);
             }
             self.shared.cv.notify_all();
             let mut stopped = state.active.is_none();
@@ -499,7 +523,7 @@ fn decode_stop(raw: u8) -> Option<StopRequest> {
 }
 
 /// Enregistre une demande d'arrêt sans jamais rétrograder `Cancel` vers `Pause`.
-fn request_stop(slot: &AtomicU8, req: StopRequest) {
+fn request_stop(slot: &AtomicU8, flag: &AtomicBool, req: StopRequest) {
     let target = match req {
         StopRequest::Pause => STOP_PAUSE,
         StopRequest::Cancel => STOP_CANCEL,
@@ -511,6 +535,7 @@ fn request_stop(slot: &AtomicU8, req: StopRequest) {
             Err(actual) => current = actual,
         }
     }
+    flag.store(true, Ordering::Release);
 }
 
 fn panic_payload_message(payload: Box<dyn std::any::Any + Send>) -> String {
@@ -526,7 +551,7 @@ fn panic_payload_message(payload: Box<dyn std::any::Any + Send>) -> String {
 fn worker_loop(shared: Arc<QueueShared>, store: StudioStore, executor: Arc<dyn JobExecutor>) {
     loop {
         // 1. Sélectionne la prochaine tâche sous verrou, puis libère immédiatement le verrou.
-        let (job_id, stop_flag) = {
+        let (job_id, stop_slot, stop_flag) = {
             let Ok(mut state) = shared.state.lock() else {
                 return;
             };
@@ -543,11 +568,13 @@ fn worker_loop(shared: Arc<QueueShared>, store: StudioStore, executor: Arc<dyn J
                 continue;
             };
             let stop = Arc::new(AtomicU8::new(STOP_NONE));
+            let stop_flag = Arc::new(AtomicBool::new(false));
             state.active = Some(ActiveJob {
                 job_id: next_id,
                 stop: Arc::clone(&stop),
+                stop_flag: Arc::clone(&stop_flag),
             });
-            (next_id, stop)
+            (next_id, stop, stop_flag)
         };
 
         // 2. Charge la tâche et la passe en `Running` (aucun verrou de file tenu).
@@ -586,14 +613,15 @@ fn worker_loop(shared: Arc<QueueShared>, store: StudioStore, executor: Arc<dyn J
         let ctx = JobContext {
             job_id,
             store: &store,
-            stop: &stop_flag,
+            stop: &stop_slot,
+            stop_flag: &stop_flag,
         };
         let exec_result = catch_unwind(AssertUnwindSafe(|| executor.execute(&job, &ctx)));
 
         // 4. Commit atomique de l'état final sous verrou de file avant de libérer `active`,
         //    empêchant toute course entre pause/annulation et fin de tâche.
         if let Ok(mut state) = shared.state.lock() {
-            let requested = decode_stop(stop_flag.load(Ordering::Acquire));
+            let requested = decode_stop(stop_slot.load(Ordering::Acquire));
             let (final_status, final_error) = match exec_result {
                 Err(payload) => (
                     JobStatus::Failed,
@@ -624,6 +652,7 @@ fn worker_loop(shared: Arc<QueueShared>, store: StudioStore, executor: Arc<dyn J
             );
             state.active = None;
             state.generation = state.generation.wrapping_add(1);
+            shared.completion_revision.fetch_add(1, Ordering::Release);
             shared.cv.notify_all();
         }
     }

@@ -8,6 +8,7 @@ use crate::model::{
 };
 use crate::rules::PlaybackRules;
 use crate::scanner;
+use crate::studio::pipeline::StudioPipelinePaths;
 use crate::studio::service::{SourceInput, StudioService, VoiceEngineState};
 use crate::theme::{apply_theme, Palette};
 use crate::ui::studio::{
@@ -62,6 +63,7 @@ pub struct PodVaultApp {
     studio_init_error: Option<String>,
     studio_ui: StudioUiState,
     studio_was_busy: bool,
+    studio_last_revision: u64,
 
     podcasts: Vec<Podcast>,
     episodes: Vec<Episode>,
@@ -123,13 +125,18 @@ impl PodVaultApp {
         let audio = AudioEngine::new().ok();
 
         // Un échec du Studio au démarrage ne doit jamais empêcher PodVault de s'ouvrir.
-        let (studio, studio_init_error) = match StudioService::new_placeholder(db_path.clone()) {
+        let studio_paths = StudioPipelinePaths::for_data_dir(&data_dir);
+        let (studio, studio_init_error) = match StudioService::new_production(studio_paths, &prefs) {
             Ok(svc) => (Some(svc), None),
             Err(err) => (None, Some(err)),
         };
 
         let mut studio_ui = StudioUiState::default();
+        let mut studio_last_revision = 0u64;
         if let Some(svc) = &studio {
+            studio_last_revision = svc.completion_revision();
+            studio_ui.audio_cache_bytes = svc.audio_cache_size_bytes();
+            studio_ui.agy_available = svc.is_agy_available();
             if let Ok(snap) = svc.snapshot() {
                 studio_ui.snapshot = snap;
             }
@@ -146,6 +153,7 @@ impl PodVaultApp {
             studio_init_error,
             studio_ui,
             studio_was_busy: false,
+            studio_last_revision,
             podcasts: Vec::new(),
             episodes: Vec::new(),
             states: HashMap::new(),
@@ -206,6 +214,7 @@ impl PodVaultApp {
             match svc.snapshot() {
                 Ok(snap) => {
                     self.studio_ui.snapshot = snap;
+                    self.studio_ui.audio_cache_bytes = svc.audio_cache_size_bytes();
                     self.studio_ui.last_refresh = Instant::now();
                 }
                 Err(err) => self.show_toast(err, true),
@@ -217,7 +226,7 @@ impl PodVaultApp {
         let jobs_busy = self
             .studio
             .as_ref()
-            .map(|s| s.has_running_or_queued_jobs())
+            .map(|s| s.has_running_or_queued_jobs() || s.is_voice_engine_installing())
             .unwrap_or(false);
         jobs_busy || self.studio_ui.has_async_operations()
     }
@@ -545,12 +554,18 @@ impl PodVaultApp {
             }
         }
 
-        // Studio : rafraîchissement au plus 2 fois/seconde uniquement si une tâche tourne
-        let jobs_busy = self
+        // Studio : rafraîchissement au plus 2 fois/seconde pendant l'exécution + recharge bibliothèque dès la fin d'une tâche
+        let (jobs_busy, current_rev) = self
             .studio
             .as_ref()
-            .map(|s| s.has_running_or_queued_jobs())
-            .unwrap_or(false);
+            .map(|s| (s.has_running_or_queued_jobs(), s.completion_revision()))
+            .unwrap_or((false, self.studio_last_revision));
+        let mut need_library_reload = false;
+        if current_rev != self.studio_last_revision {
+            self.studio_last_revision = current_rev;
+            need_studio_refresh = true;
+            need_library_reload = true;
+        }
         if jobs_busy {
             self.studio_was_busy = true;
             if self.studio_ui.last_refresh.elapsed() >= Duration::from_millis(500) {
@@ -559,6 +574,9 @@ impl PodVaultApp {
         } else if self.studio_was_busy {
             self.studio_was_busy = false;
             need_studio_refresh = true;
+            need_library_reload = true;
+        }
+        if need_library_reload {
             self.reload_data();
         }
         if need_studio_refresh {
@@ -639,6 +657,16 @@ impl PodVaultApp {
                 AppAction::Navigate(s) => {
                     if s == Screen::Studio && self.screen != Screen::Studio {
                         self.refresh_studio_snapshot();
+                        if let Some(svc) = &self.studio {
+                            svc.refresh_voice_engine_state();
+                            self.studio_ui.agy_available = svc.is_agy_available();
+                        }
+                    } else if s == Screen::Settings && self.screen != Screen::Settings {
+                        if let Some(svc) = &self.studio {
+                            svc.refresh_voice_engine_state();
+                            self.studio_ui.audio_cache_bytes = svc.audio_cache_size_bytes();
+                            self.studio_ui.agy_available = svc.is_agy_available();
+                        }
                     }
                     self.screen = s;
                 }
@@ -895,17 +923,78 @@ impl PodVaultApp {
                     self.prefs.studio_sfx_volume = sfx.clamp(0.0, 2.0);
                     self.prefs.studio_music_volume = music.clamp(0.0, 2.0);
                     self.save_prefs();
+                    if let Some(svc) = &self.studio {
+                        svc.update_runtime_config(&self.prefs);
+                    }
                 }
-                AppAction::InstallVoiceEngine => {
+                AppAction::PickStudioOutputDir => {
+                    if let Some(folder) = rfd::FileDialog::new()
+                        .set_title("Choisir le dossier de sortie de PodVault Studio")
+                        .pick_folder()
+                    {
+                        self.prefs.studio_output_dir =
+                            Some(folder.to_string_lossy().to_string());
+                        self.save_prefs();
+                        if let Some(svc) = &self.studio {
+                            svc.update_runtime_config(&self.prefs);
+                        }
+                        self.show_toast("Dossier de sortie Studio mis à jour.", false);
+                    }
+                }
+                AppAction::ResetStudioOutputDir => {
+                    self.prefs.studio_output_dir = None;
+                    self.save_prefs();
+                    if let Some(svc) = &self.studio {
+                        svc.update_runtime_config(&self.prefs);
+                    }
+                    self.show_toast("Dossier de sortie Studio rétabli par défaut.", false);
+                }
+                AppAction::ClearStudioAudioCache => {
+                    if let Some(svc) = &self.studio {
+                        match svc.clear_audio_cache() {
+                            Ok(freed) => {
+                                self.studio_ui.audio_cache_bytes = svc.audio_cache_size_bytes();
+                                self.show_toast(
+                                    format!(
+                                        "Cache audio vidé ({} libérés).",
+                                        crate::ui::widgets::format_file_size(freed as i64)
+                                    ),
+                                    false,
+                                );
+                            }
+                            Err(err) => self.show_toast(err, true),
+                        }
+                    }
+                }
+                AppAction::RequestInstallVoiceEngine => {
+                    self.studio_ui.voice_install_confirm_open = true;
+                }
+                AppAction::ConfirmInstallVoiceEngine => {
                     if let Some(svc) = &self.studio {
                         match svc.start_voice_engine_install() {
                             Ok(()) => {
-                                self.show_toast("Installation du moteur de voix démarrée.", false);
+                                self.show_toast(
+                                    "Installation du moteur de voix démarrée en arrière-plan.",
+                                    false,
+                                );
                             }
                             Err(err) => self.show_toast(err, true),
                         }
                     } else {
                         self.show_toast("Le service Studio est indisponible.", true);
+                    }
+                }
+                AppAction::CancelInstallVoiceEngine => {
+                    if let Some(svc) = &self.studio {
+                        match svc.cancel_voice_engine_install() {
+                            Ok(()) => {
+                                self.show_toast(
+                                    "Annulation de l'installation du moteur de voix demandée.",
+                                    false,
+                                );
+                            }
+                            Err(err) => self.show_toast(err, true),
+                        }
                     }
                 }
             }
@@ -941,6 +1030,11 @@ impl PodVaultApp {
                     self.refresh_studio_snapshot();
                 }
                 StudioAction::OpenAudioSettings => {
+                    if let Some(svc) = &self.studio {
+                        svc.refresh_voice_engine_state();
+                        self.studio_ui.audio_cache_bytes = svc.audio_cache_size_bytes();
+                        self.studio_ui.agy_available = svc.is_agy_available();
+                    }
                     self.studio_ui.view = StudioView::AudioSettings;
                 }
                 StudioAction::OpenScriptEditor {
@@ -963,18 +1057,24 @@ impl PodVaultApp {
                             .and_then(|p| p.settings.participants.first())
                             .map(|part| part.id.clone())
                             .unwrap_or_else(|| "animateur".to_string());
-                        if let Some(ep) = self
-                            .studio_ui
-                            .snapshot
-                            .episodes_by_project
-                            .get(&project_id)
-                            .and_then(|list| list.iter().find(|e| e.id == episode_id))
-                        {
-                            self.studio_ui.editor = Some(ScriptEditorState::from_episode(
-                                project_id,
-                                ep,
-                                &default_speaker,
-                            ));
+                        if let Some(svc) = &self.studio {
+                            match svc.get_episode(episode_id) {
+                                Ok(Some(ep)) => {
+                                    self.studio_ui.editor = Some(ScriptEditorState::from_episode(
+                                        project_id,
+                                        &ep,
+                                        &default_speaker,
+                                    ));
+                                }
+                                Ok(None) => {
+                                    self.show_toast("Épisode Studio introuvable.", true);
+                                    continue;
+                                }
+                                Err(err) => {
+                                    self.show_toast(err, true);
+                                    continue;
+                                }
+                            }
                         }
                     }
                     self.studio_ui.view = StudioView::ScriptEditor;
@@ -1201,18 +1301,36 @@ impl PodVaultApp {
                         }
                     }
                 }
-                StudioAction::PlayLibraryEpisode(lib_episode_id) => {
+                StudioAction::PlayLibraryEpisode {
+                    episode_id,
+                    position_ms,
+                } => {
                     app_actions.push(AppAction::PlayEpisode {
-                        episode_id: lib_episode_id,
-                        position_ms: None,
+                        episode_id,
+                        position_ms,
                     });
                     app_actions.push(AppAction::Navigate(Screen::Player));
                 }
                 StudioAction::SetStudioVolumes { voice, sfx, music } => {
                     app_actions.push(AppAction::SetStudioVolumes { voice, sfx, music });
                 }
-                StudioAction::InstallVoiceEngine => {
-                    app_actions.push(AppAction::InstallVoiceEngine);
+                StudioAction::PickStudioOutputDir => {
+                    app_actions.push(AppAction::PickStudioOutputDir);
+                }
+                StudioAction::ResetStudioOutputDir => {
+                    app_actions.push(AppAction::ResetStudioOutputDir);
+                }
+                StudioAction::ClearStudioAudioCache => {
+                    app_actions.push(AppAction::ClearStudioAudioCache);
+                }
+                StudioAction::RequestInstallVoiceEngine => {
+                    app_actions.push(AppAction::RequestInstallVoiceEngine);
+                }
+                StudioAction::ConfirmInstallVoiceEngine => {
+                    app_actions.push(AppAction::ConfirmInstallVoiceEngine);
+                }
+                StudioAction::CancelInstallVoiceEngine => {
+                    app_actions.push(AppAction::CancelInstallVoiceEngine);
                 }
             }
         }
@@ -1622,7 +1740,10 @@ impl eframe::App for PodVaultApp {
                     .studio
                     .as_ref()
                     .map(|s| s.voice_engine_state())
-                    .unwrap_or(VoiceEngineState::NotInstalled);
+                    .unwrap_or_else(|| VoiceEngineState::NotInstalled {
+                        reason: "Le service Studio est indisponible.".to_string(),
+                    });
+                let studio_busy = self.studio_is_busy();
                 match self.screen.clone() {
                     Screen::Home => home::render_home(
                         ui,
@@ -1680,6 +1801,7 @@ impl eframe::App for PodVaultApp {
                         &mut self.studio_ui,
                         self.studio_init_error.as_deref(),
                         &voice_state,
+                        studio_busy,
                         &self.prefs,
                         &self.episodes,
                         &mut studio_actions,
@@ -1777,6 +1899,9 @@ impl eframe::App for PodVaultApp {
                         &self.prefs,
                         &scan_snapshot,
                         &voice_state,
+                        self.studio_ui.agy_available,
+                        self.studio_ui.audio_cache_bytes,
+                        studio_busy,
                         &mut actions,
                     ),
                 }

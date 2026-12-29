@@ -1,20 +1,29 @@
 use crate::model::Episode;
-use crate::studio::model::{Job, JobKind, JobStatus, Project, Source, StudioEpisode, StudioEpisodeStatus};
-use crate::studio::service::SourceInput;
+use crate::studio::model::{
+    ChapterTimestamp, EpisodeSummary, Job, JobKind, JobStatus, Project, SourceSummary,
+    StudioEpisodeStatus,
+};
+use crate::studio::pipeline;
+use crate::studio::service::{SourceInput, VoiceEngineState};
 use crate::theme::Palette;
 use crate::ui::studio::form::source_kind_label;
 use crate::ui::studio::presets::{format_number_fr, STUDIO_PRIVACY_NOTICE};
 use crate::ui::studio::{error_badge_colors, warning_badge_colors, StudioAction};
-use crate::ui::widgets::{accent_button, card_frame, pill_badge};
+use crate::ui::widgets::{accent_button, card_frame, format_duration_ms, pill_badge};
 use egui::{Color32, CornerRadius, Margin, ProgressBar, RichText, ScrollArea, Stroke, Ui};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-pub fn episode_status_badge(status: StudioEpisodeStatus, p: Palette) -> (&'static str, Color32, Color32) {
+pub fn episode_status_badge(
+    status: StudioEpisodeStatus,
+    p: Palette,
+) -> (&'static str, Color32, Color32) {
     let (err_bg, err_fg) = error_badge_colors(p);
     match status {
         StudioEpisodeStatus::Draft => ("Brouillon", p.surface_variant, p.on_surface_variant),
         StudioEpisodeStatus::Scripting => ("Écriture…", p.primary_container, p.on_primary_container),
-        StudioEpisodeStatus::ScriptReady => ("Script prêt", p.primary_container, p.on_primary_container),
+        StudioEpisodeStatus::ScriptReady => {
+            ("Script prêt", p.primary_container, p.on_primary_container)
+        }
         StudioEpisodeStatus::Synthesizing => ("Audio…", p.primary_container, p.on_primary_container),
         StudioEpisodeStatus::Ready => ("Prêt", p.primary_container, p.on_primary_container),
         StudioEpisodeStatus::Failed => ("Échec", err_bg, err_fg),
@@ -50,9 +59,11 @@ pub fn render_project_detail(
     ui: &mut Ui,
     p: Palette,
     project: &Project,
-    sources: &[Source],
-    episodes: &[StudioEpisode],
+    sources: &[SourceSummary],
+    episodes: &[EpisodeSummary],
     jobs: &[Job],
+    chapters_by_episode: &HashMap<i64, Vec<ChapterTimestamp>>,
+    voice_state: &VoiceEngineState,
     library_episodes: &[Episode],
     imports_in_flight: usize,
     deleting_this_project: bool,
@@ -62,6 +73,9 @@ pub fn render_project_detail(
     let has_active_job = jobs
         .iter()
         .any(|j| matches!(j.status, JobStatus::Running | JobStatus::Queued));
+    let has_open_project_job = jobs
+        .iter()
+        .any(|j| j.episode_id.is_none() && !j.status.is_terminal());
 
     // Glisser-déposer de fichiers directement sur la fiche projet
     let dropped_files = ui.ctx().input(|i| i.raw.dropped_files.clone());
@@ -193,16 +207,15 @@ pub fn render_project_detail(
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
                         for src in sources {
-                            let words = src.content.split_whitespace().count();
                             pill_badge(
                                 ui,
                                 p.surface_container,
                                 p.on_surface,
                                 &format!(
-                                    "{} : {} ({} mots)",
+                                    "{} : {} ({} car.)",
                                     source_kind_label(src.kind),
                                     src.title,
-                                    format_number_fr(words)
+                                    format_number_fr(src.content_chars)
                                 ),
                             );
                         }
@@ -217,16 +230,47 @@ pub fn render_project_detail(
                     ui.set_min_width(ui.available_width());
                     ui.label(RichText::new("Tâche du projet").size(15.0).strong());
                     ui.add_space(4.0);
-                    render_job_block(ui, p, proj_job, actions);
+                    render_job_block(ui, p, proj_job, voice_state, actions);
                 });
             }
 
             ui.add_space(12.0);
-            ui.label(
-                RichText::new(format!("Épisodes ({})", episodes.len()))
-                    .size(18.0)
-                    .strong(),
-            );
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(format!("Épisodes ({})", episodes.len()))
+                        .size(18.0)
+                        .strong(),
+                );
+                if episodes.len() > 1 {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let any_open = has_open_project_job || has_active_job;
+                        if ui
+                            .add_enabled(
+                                !any_open,
+                                egui::Button::new("⚡ Produire toute la série"),
+                            )
+                            .clicked()
+                        {
+                            actions.push(StudioAction::StartFullPipeline {
+                                project_id: project.id,
+                                episode_id: None,
+                            });
+                        }
+                        if ui
+                            .add_enabled(
+                                !any_open,
+                                egui::Button::new("✍ Écrire tous les scripts"),
+                            )
+                            .clicked()
+                        {
+                            actions.push(StudioAction::StartGenerateScript {
+                                project_id: project.id,
+                                episode_id: None,
+                            });
+                        }
+                    });
+                }
+            });
             ui.add_space(6.0);
 
             if episodes.is_empty() {
@@ -241,17 +285,14 @@ pub fn render_project_detail(
 
             for ep in episodes {
                 let latest_job = jobs.iter().find(|j| j.episode_id == Some(ep.id));
-                let has_open_job = jobs
-                    .iter()
-                    .any(|j| j.episode_id == Some(ep.id) && !j.status.is_terminal());
+                let has_open_job = has_open_project_job
+                    || jobs
+                        .iter()
+                        .any(|j| j.episode_id == Some(ep.id) && !j.status.is_terminal());
                 let in_library_id = ep
                     .library_episode_id
                     .filter(|lib_id| library_ids.contains(lib_id));
-                let has_script = ep
-                    .script_json
-                    .as_deref()
-                    .map(|s| !s.trim().is_empty())
-                    .unwrap_or(false);
+                let has_script = ep.has_script;
 
                 card_frame(p).show(ui, |ui| {
                     ui.set_min_width(ui.available_width());
@@ -273,7 +314,10 @@ pub fn render_project_detail(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
                                     if accent_button(ui, p, "▶ Écouter").clicked() {
-                                        actions.push(StudioAction::PlayLibraryEpisode(lib_id));
+                                        actions.push(StudioAction::PlayLibraryEpisode {
+                                            episode_id: lib_id,
+                                            position_ms: None,
+                                        });
                                     }
                                 },
                             );
@@ -283,7 +327,78 @@ pub fn render_project_detail(
                     // Bloc d'état de la dernière tâche de cet épisode
                     if let Some(job) = latest_job {
                         ui.add_space(6.0);
-                        render_job_block(ui, p, job, actions);
+                        render_job_block(ui, p, job, voice_state, actions);
+                    }
+
+                    // Chapitres cliquables d'un épisode prêt
+                    if ep.status == StudioEpisodeStatus::Ready {
+                        if let (Some(lib_id), Some(chapters)) =
+                            (in_library_id, chapters_by_episode.get(&ep.id))
+                        {
+                            if !chapters.is_empty() {
+                                ui.add_space(6.0);
+                                egui::Frame::new()
+                                    .fill(p.surface_container)
+                                    .stroke(Stroke::new(1.0_f32, p.outline.linear_multiply(0.35)))
+                                    .corner_radius(CornerRadius::same(8))
+                                    .inner_margin(Margin::symmetric(10, 6))
+                                    .show(ui, |ui| {
+                                        ui.set_min_width(ui.available_width());
+                                        ui.label(
+                                            RichText::new(format!("Chapitres ({})", chapters.len()))
+                                                .strong()
+                                                .size(12.5)
+                                                .color(p.on_surface_variant),
+                                        );
+                                        ui.add_space(3.0);
+                                        for ch in chapters {
+                                            ui.horizontal(|ui| {
+                                                let ts = format_duration_ms(ch.start_ms);
+                                                if ui
+                                                    .small_button(format!("▶ {ts}"))
+                                                    .on_hover_text(format!(
+                                                        "Lire à partir de « {} » ({ts})",
+                                                        ch.title
+                                                    ))
+                                                    .clicked()
+                                                {
+                                                    actions.push(
+                                                        StudioAction::PlayLibraryEpisode {
+                                                            episode_id: lib_id,
+                                                            position_ms: Some(ch.start_ms),
+                                                        },
+                                                    );
+                                                }
+                                                let title_lbl = ui.add(
+                                                    egui::Label::new(
+                                                        RichText::new(format!(
+                                                            "{}. {}",
+                                                            ch.index + 1,
+                                                            ch.title
+                                                        ))
+                                                        .size(12.5),
+                                                    )
+                                                    .truncate()
+                                                    .sense(egui::Sense::click()),
+                                                );
+                                                if title_lbl.hovered() {
+                                                    ui.ctx().set_cursor_icon(
+                                                        egui::CursorIcon::PointingHand,
+                                                    );
+                                                }
+                                                if title_lbl.clicked() {
+                                                    actions.push(
+                                                        StudioAction::PlayLibraryEpisode {
+                                                            episode_id: lib_id,
+                                                            position_ms: Some(ch.start_ms),
+                                                        },
+                                                    );
+                                                }
+                                            });
+                                        }
+                                    });
+                            }
+                        }
                     }
 
                     ui.add_space(8.0);
@@ -350,7 +465,13 @@ pub fn render_project_detail(
         });
 }
 
-fn render_job_block(ui: &mut Ui, p: Palette, job: &Job, actions: &mut Vec<StudioAction>) {
+fn render_job_block(
+    ui: &mut Ui,
+    p: Palette,
+    job: &Job,
+    voice_state: &VoiceEngineState,
+    actions: &mut Vec<StudioAction>,
+) {
     egui::Frame::new()
         .fill(p.surface_container)
         .stroke(Stroke::new(1.0_f32, p.outline.linear_multiply(0.4)))
@@ -440,6 +561,20 @@ fn render_job_block(ui: &mut Ui, p: Palette, job: &Job, actions: &mut Vec<Studio
                             }
                         }
                         JobStatus::Failed => {
+                            let voice_missing = job
+                                .error
+                                .as_deref()
+                                .is_some_and(pipeline::is_voice_not_installed_error)
+                                && !matches!(
+                                    voice_state,
+                                    VoiceEngineState::Ready { .. }
+                                        | VoiceEngineState::Installing { .. }
+                                );
+                            if voice_missing {
+                                if accent_button(ui, p, "⬇ Installer le moteur de voix").clicked() {
+                                    actions.push(StudioAction::RequestInstallVoiceEngine);
+                                }
+                            }
                             if accent_button(ui, p, "↻ Relancer").clicked() {
                                 actions.push(StudioAction::RetryJob(job.id));
                             }

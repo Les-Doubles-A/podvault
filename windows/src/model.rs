@@ -132,6 +132,8 @@ pub struct Preferences {
     pub studio_sfx_volume: f32,
     #[serde(default = "default_studio_volume")]
     pub studio_music_volume: f32,
+    #[serde(default)]
+    pub studio_output_dir: Option<String>,
 }
 
 impl Default for Preferences {
@@ -149,6 +151,7 @@ impl Default for Preferences {
             studio_voice_volume: 1.0,
             studio_sfx_volume: 1.0,
             studio_music_volume: 1.0,
+            studio_output_dir: None,
         }
     }
 }
@@ -290,10 +293,11 @@ mod tests {
         assert_eq!(prefs.theme, ThemeMode::Light);
         assert!((prefs.volume - 0.8).abs() < 1e-6);
 
-        // Nouveaux champs Studio initialisés à 100 % (1.0)
+        // Nouveaux champs Studio initialisés aux valeurs par défaut
         assert!((prefs.studio_voice_volume - 1.0).abs() < 1e-6);
         assert!((prefs.studio_sfx_volume - 1.0).abs() < 1e-6);
         assert!((prefs.studio_music_volume - 1.0).abs() < 1e-6);
+        assert_eq!(prefs.studio_output_dir, None);
     }
 
     #[test]
@@ -302,11 +306,16 @@ mod tests {
         prefs.studio_voice_volume = 1.4;
         prefs.studio_sfx_volume = 0.6;
         prefs.studio_music_volume = 0.25;
+        prefs.studio_output_dir = Some("D:/Podcasts/Studio".to_string());
 
         let json = serde_json::to_string(&prefs).unwrap();
         let decoded: Preferences = serde_json::from_str(&json).unwrap();
         assert!((decoded.studio_voice_volume - 1.4).abs() < 1e-6);
         assert!((decoded.studio_sfx_volume - 0.6).abs() < 1e-6);
         assert!((decoded.studio_music_volume - 0.25).abs() < 1e-6);
+        assert_eq!(
+            decoded.studio_output_dir.as_deref(),
+            Some("D:/Podcasts/Studio")
+        );
     }
 }

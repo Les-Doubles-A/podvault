@@ -214,6 +214,7 @@ pub fn extract_pdf_text_from_bytes(bytes: &[u8]) -> Result<String, String> {
 
 // --- Extraction DOCX ---
 
+#[cfg(test)]
 pub fn extract_docx_text_from_bytes(bytes: &[u8]) -> Result<String, String> {
     if bytes.len() as u64 > MAX_FILE_BYTES {
         return Err("Le fichier DOCX dépasse la taille maximale autorisée de 50 Mo.".to_string());
@@ -600,6 +601,7 @@ impl SafeResolver<SystemDnsLookup> {
 }
 
 impl<L: DnsLookup> SafeResolver<L> {
+    #[cfg(test)]
     fn with_lookup(lookup: L) -> Self {
         Self { lookup }
     }

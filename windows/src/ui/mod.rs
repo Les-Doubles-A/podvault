@@ -70,5 +70,10 @@ pub enum AppAction {
         sfx: f32,
         music: f32,
     },
-    InstallVoiceEngine,
+    PickStudioOutputDir,
+    ResetStudioOutputDir,
+    ClearStudioAudioCache,
+    RequestInstallVoiceEngine,
+    ConfirmInstallVoiceEngine,
+    CancelInstallVoiceEngine,
 }

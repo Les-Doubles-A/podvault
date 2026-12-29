@@ -436,12 +436,16 @@ fn stat_tile(ui: &mut Ui, p: Palette, label: &str, value: &str, width: f32) {
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_settings(
     ui: &mut Ui,
     p: Palette,
     prefs: &Preferences,
     scan: &ScanProgress,
     voice_state: &VoiceEngineState,
+    agy_available: bool,
+    audio_cache_bytes: u64,
+    studio_busy: bool,
     actions: &mut Vec<AppAction>,
 ) {
     ui.heading(RichText::new("Paramètres").size(26.0).strong());
@@ -581,12 +585,32 @@ pub fn render_settings(
         ui.add_space(10.0);
 
         // Studio — Audio et moteur de voix
-        let studio_outcome = render_studio_audio_and_voice_card(ui, p, prefs, voice_state);
+        let studio_outcome = render_studio_audio_and_voice_card(
+            ui,
+            p,
+            prefs,
+            voice_state,
+            agy_available,
+            audio_cache_bytes,
+            studio_busy,
+        );
         if let Some((voice, sfx, music)) = studio_outcome.new_volumes {
             actions.push(AppAction::SetStudioVolumes { voice, sfx, music });
         }
-        if studio_outcome.install_voice {
-            actions.push(AppAction::InstallVoiceEngine);
+        if studio_outcome.pick_output_dir {
+            actions.push(AppAction::PickStudioOutputDir);
+        }
+        if studio_outcome.reset_output_dir {
+            actions.push(AppAction::ResetStudioOutputDir);
+        }
+        if studio_outcome.clear_audio_cache {
+            actions.push(AppAction::ClearStudioAudioCache);
+        }
+        if studio_outcome.request_install_voice {
+            actions.push(AppAction::RequestInstallVoiceEngine);
+        }
+        if studio_outcome.cancel_install_voice {
+            actions.push(AppAction::CancelInstallVoiceEngine);
         }
 
         ui.add_space(10.0);

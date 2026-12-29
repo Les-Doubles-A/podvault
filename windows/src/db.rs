@@ -225,6 +225,20 @@ impl Database {
         rows.collect()
     }
 
+    pub fn get_episode_by_id(&self, id: i64) -> Result<Option<Episode>> {
+        self.conn
+            .query_row(
+                "SELECT id, podcast_id, title, description, audio_uri, file_name, file_size, duration_ms,
+                        cover_uri, publication_date, season_number, episode_number, codec, bitrate,
+                        added_at, modified_at, last_modified_file, is_favorite, is_played, is_missing,
+                        user_title, user_author, user_cover_uri
+                 FROM episodes WHERE id = ?1",
+                params![id],
+                Self::map_episode,
+            )
+            .optional()
+    }
+
     pub fn get_episode_by_uri(&self, audio_uri: &str) -> Result<Option<Episode>> {
         self.conn
             .query_row(
@@ -276,16 +290,17 @@ impl Database {
 
     pub fn update_episode(&self, e: &Episode) -> Result<()> {
         self.conn.execute(
-            "UPDATE episodes SET podcast_id=?1, title=?2, description=?3, file_name=?4, file_size=?5,
-                                 duration_ms=?6, cover_uri=?7, publication_date=?8, season_number=?9,
-                                 episode_number=?10, codec=?11, bitrate=?12, modified_at=?13,
-                                 last_modified_file=?14, is_favorite=?15, is_played=?16, is_missing=?17,
-                                 user_title=?18, user_author=?19, user_cover_uri=?20
-             WHERE id=?21",
+            "UPDATE episodes SET podcast_id=?1, title=?2, description=?3, audio_uri=?4, file_name=?5, file_size=?6,
+                                 duration_ms=?7, cover_uri=?8, publication_date=?9, season_number=?10,
+                                 episode_number=?11, codec=?12, bitrate=?13, modified_at=?14,
+                                 last_modified_file=?15, is_favorite=?16, is_played=?17, is_missing=?18,
+                                 user_title=?19, user_author=?20, user_cover_uri=?21
+             WHERE id=?22",
             params![
                 e.podcast_id,
                 e.title,
                 e.description,
+                e.audio_uri,
                 e.file_name,
                 e.file_size,
                 e.duration_ms,

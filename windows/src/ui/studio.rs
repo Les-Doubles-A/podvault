@@ -7,9 +7,10 @@ mod settings;
 pub use settings::render_studio_audio_and_voice_card;
 
 use crate::model::{Episode, Preferences};
-use crate::studio::model::{Job, JobStatus, Project, Source, StudioEpisode, StudioEpisodeStatus};
+use crate::studio::model::{EpisodeSummary, Job, JobStatus, Project, Source, StudioEpisodeStatus};
 use crate::studio::script::EpisodeScript;
 use crate::studio::service::{SourceInput, StudioSnapshot, VoiceEngineState};
+use crate::studio::voice;
 use crate::theme::Palette;
 use crate::ui::studio::editor::{render_script_editor, ScriptEditorState};
 use crate::ui::studio::form::{render_project_form, ProjectFormState};
@@ -102,13 +103,21 @@ pub enum StudioAction {
         episode_id: i64,
         script: EpisodeScript,
     },
-    PlayLibraryEpisode(i64),
+    PlayLibraryEpisode {
+        episode_id: i64,
+        position_ms: Option<i64>,
+    },
     SetStudioVolumes {
         voice: f32,
         sfx: f32,
         music: f32,
     },
-    InstallVoiceEngine,
+    PickStudioOutputDir,
+    ResetStudioOutputDir,
+    ClearStudioAudioCache,
+    RequestInstallVoiceEngine,
+    ConfirmInstallVoiceEngine,
+    CancelInstallVoiceEngine,
 }
 
 pub struct DeleteProjectModal {
@@ -123,6 +132,9 @@ pub struct StudioUiState {
     pub form: ProjectFormState,
     pub editor: Option<ScriptEditorState>,
     pub delete_modal: Option<DeleteProjectModal>,
+    pub voice_install_confirm_open: bool,
+    pub audio_cache_bytes: u64,
+    pub agy_available: bool,
     pub pending_source_rxs: Vec<(Option<i64>, mpsc::Receiver<Result<Source, String>>)>,
     pub pending_delete: Option<(i64, mpsc::Receiver<Result<i64, String>>)>,
     pub last_refresh: Instant,
@@ -136,6 +148,9 @@ impl Default for StudioUiState {
             form: ProjectFormState::new_project(),
             editor: None,
             delete_modal: None,
+            voice_install_confirm_open: false,
+            audio_cache_bytes: 0,
+            agy_available: false,
             pending_source_rxs: Vec::new(),
             pending_delete: None,
             last_refresh: Instant::now(),
@@ -164,6 +179,7 @@ pub fn render_studio_screen(
     state: &mut StudioUiState,
     studio_error: Option<&str>,
     voice_state: &VoiceEngineState,
+    studio_busy: bool,
     prefs: &Preferences,
     library_episodes: &[Episode],
     actions: &mut Vec<StudioAction>,
@@ -241,6 +257,8 @@ pub fn render_studio_screen(
                     srcs,
                     eps,
                     jobs,
+                    &state.snapshot.chapters_by_episode,
+                    voice_state,
                     library_episodes,
                     state.pending_source_rxs.len(),
                     deleting_this,
@@ -284,12 +302,32 @@ pub fn render_studio_screen(
             });
             ui.add_space(10.0);
             ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                let outcome = render_studio_audio_and_voice_card(ui, p, prefs, voice_state);
+                let outcome = render_studio_audio_and_voice_card(
+                    ui,
+                    p,
+                    prefs,
+                    voice_state,
+                    state.agy_available,
+                    state.audio_cache_bytes,
+                    studio_busy,
+                );
                 if let Some((voice, sfx, music)) = outcome.new_volumes {
                     actions.push(StudioAction::SetStudioVolumes { voice, sfx, music });
                 }
-                if outcome.install_voice {
-                    actions.push(StudioAction::InstallVoiceEngine);
+                if outcome.pick_output_dir {
+                    actions.push(StudioAction::PickStudioOutputDir);
+                }
+                if outcome.reset_output_dir {
+                    actions.push(StudioAction::ResetStudioOutputDir);
+                }
+                if outcome.clear_audio_cache {
+                    actions.push(StudioAction::ClearStudioAudioCache);
+                }
+                if outcome.request_install_voice {
+                    actions.push(StudioAction::RequestInstallVoiceEngine);
+                }
+                if outcome.cancel_install_voice {
+                    actions.push(StudioAction::CancelInstallVoiceEngine);
                 }
                 ui.add_space(16.0);
             });
@@ -406,7 +444,7 @@ fn render_project_card(
     ui: &mut Ui,
     p: Palette,
     project: &Project,
-    episodes: &[StudioEpisode],
+    episodes: &[EpisodeSummary],
     jobs: &[Job],
     actions: &mut Vec<StudioAction>,
 ) {
@@ -488,7 +526,7 @@ struct ProjectStateSummary {
 }
 
 fn summarize_project_state(
-    episodes: &[StudioEpisode],
+    episodes: &[EpisodeSummary],
     jobs: &[Job],
     p: Palette,
 ) -> ProjectStateSummary {
@@ -590,12 +628,28 @@ fn render_compact_voice_banner(
     voice_state: &VoiceEngineState,
     actions: &mut Vec<StudioAction>,
 ) {
+    let mut request_install = false;
+    let mut cancel_install = false;
     card_frame(p).show(ui, |ui| {
         ui.set_min_width(ui.available_width());
-        render_voice_engine_row(ui, p, voice_state, || {
-            actions.push(StudioAction::InstallVoiceEngine);
-        });
+        render_voice_engine_row(
+            ui,
+            p,
+            voice_state,
+            || {
+                request_install = true;
+            },
+            || {
+                cancel_install = true;
+            },
+        );
     });
+    if request_install {
+        actions.push(StudioAction::RequestInstallVoiceEngine);
+    }
+    if cancel_install {
+        actions.push(StudioAction::CancelInstallVoiceEngine);
+    }
 }
 
 /// Fenêtres modales Studio : confirmation de suppression de projet et avertissement script non enregistré.
@@ -712,6 +766,62 @@ pub fn render_studio_modals(
                 ed.revert();
                 actions.push(StudioAction::OpenProject(pid));
             }
+        }
+    }
+
+    // 3. Confirmation avant installation du moteur de voix (taille annoncée AVANT)
+    if state.voice_install_confirm_open {
+        let mut keep_open = true;
+        let mut confirmed = false;
+        let estimate = voice::install_size_estimate();
+
+        egui::Window::new("Installer le moteur de voix local")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_max_width(460.0);
+                ui.label(
+                    RichText::new("Téléchargement et installation locale requis")
+                        .strong()
+                        .size(15.0),
+                );
+                ui.add_space(6.0);
+                egui::Frame::new()
+                    .fill(p.surface_container)
+                    .stroke(Stroke::new(1.0_f32, p.accent.linear_multiply(0.7)))
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(Margin::symmetric(10, 8))
+                    .show(ui, |ui| {
+                        ui.label(RichText::new(&estimate.summary_fr).size(12.5));
+                    });
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(
+                        "Nécessite une carte graphique NVIDIA compatible CUDA (au moins 5 Go de VRAM libre) \
+                         et l'outil « uv ». L'installation se déroule en arrière-plan et peut être annulée à tout moment.",
+                    )
+                    .size(12.0)
+                    .color(p.on_surface_variant),
+                );
+                ui.add_space(12.0);
+                ui.horizontal_wrapped(|ui| {
+                    let gb = estimate.initial_install_total_gb_tenths as f32 / 10.0;
+                    if accent_button(ui, p, &format!("Confirmer et installer (~{gb:.1} Go)"))
+                        .clicked()
+                    {
+                        confirmed = true;
+                        keep_open = false;
+                    }
+                    if ui.button("Annuler").clicked() {
+                        keep_open = false;
+                    }
+                });
+            });
+
+        state.voice_install_confirm_open = keep_open;
+        if confirmed {
+            actions.push(StudioAction::ConfirmInstallVoiceEngine);
         }
     }
 }
