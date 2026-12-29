@@ -64,7 +64,7 @@ la production.
   du Studio qui transmet vos textes.
 - **Voix** : Qwen3-TTS, sur votre ordinateur. Il faut une carte NVIDIA (8 Go
   conseillés) et `uv` ; l’installation du moteur et des modèles pèse environ
-  13,5 Go et ne démarre qu’après votre accord.
+  13 Go et ne démarre qu’après votre accord.
 - **Durée de production** : sur une GTX 1070 Ti, comptez entre 1,3 et 2 fois la
   durée de l’épisode pour les voix, plus le temps d’écriture.
 

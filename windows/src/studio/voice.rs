@@ -125,15 +125,15 @@ pub struct InstallEstimate {
 
 pub fn install_size_estimate() -> InstallEstimate {
     InstallEstimate {
-        runtime_gb_tenths: 45,
-        voice_design_model_gb_tenths: 44,
-        standard_model_gb_tenths: 46,
-        high_model_gb_tenths: 61,
-        initial_install_total_gb_tenths: 135,
-        summary_fr: "Installation complète du moteur vocal local : environ 13,5 Go au total \
-                     (~4,5 Go pour Python 3.12, PyTorch CUDA 12.6 et Qwen3-TTS, + ~4,4 Go pour le modèle \
-                     de création de voix VoiceDesign, + ~4,6 Go pour le modèle Standard 0.6B). \
-                     Le modèle Haute qualité 1.7B (~6,1 Go supplémentaires) n'est téléchargé que si vous choisissez cette qualité."
+        runtime_gb_tenths: 70,
+        voice_design_model_gb_tenths: 36,
+        standard_model_gb_tenths: 24,
+        high_model_gb_tenths: 36,
+        initial_install_total_gb_tenths: 130,
+        summary_fr: "Installation complète du moteur vocal local : environ 13 Go au total \
+                     (~7 Go pour Python 3.12, PyTorch CUDA 12.6 et Qwen3-TTS, + ~3,6 Go pour le modèle \
+                     de création de voix VoiceDesign, + ~2,4 Go pour le modèle Standard 0.6B). \
+                     Le modèle Haute qualité 1.7B (~3,6 Go supplémentaires) n'est téléchargé que si vous choisissez cette qualité."
             .to_string(),
     }
 }
@@ -3143,9 +3143,9 @@ for raw in sys.stdin:
         assert_eq!(PINNED_PYTHON_VERSION, "3.12");
 
         let est = install_size_estimate();
-        assert_eq!(est.initial_install_total_gb_tenths, 135);
+        assert_eq!(est.initial_install_total_gb_tenths, 130);
         assert!(est.summary_fr.contains("3.12"));
-        assert!(est.summary_fr.contains("13,5 Go"));
+        assert!(est.summary_fr.contains("13 Go"));
         assert!(uv_missing_instructions().contains("3.12"));
 
         let timeouts = WorkerTimeouts::default();
