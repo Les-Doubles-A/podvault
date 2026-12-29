@@ -1198,6 +1198,16 @@ impl PodVaultApp {
                 StudioAction::StartGenerateScript {
                     project_id,
                     episode_id,
+                } if self.studio_ui.would_replace_script(project_id, episode_id) => {
+                    self.studio_ui.rewrite_confirm = Some((project_id, episode_id));
+                }
+                StudioAction::StartGenerateScript {
+                    project_id,
+                    episode_id,
+                }
+                | StudioAction::ConfirmGenerateScript {
+                    project_id,
+                    episode_id,
                 } => {
                     if let Some(svc) = &self.studio {
                         match svc.start_generate_script(project_id, episode_id) {
@@ -1626,7 +1636,7 @@ impl eframe::App for PodVaultApp {
                 let nav_items: [(&str, Screen); 10] = [
                     ("🏠  Accueil", Screen::Home),
                     ("📚  Bibliothèque", Screen::Library),
-                    ("🎙  Studio", Screen::Studio),
+                    ("🎤  Studio", Screen::Studio),
                     ("▶  Lecteur", Screen::Player),
                     ("☰  File d'attente", Screen::Queue),
                     ("🔖  Points mémoire", Screen::Bookmarks),

@@ -131,7 +131,7 @@ pub fn render_project_form(
     // En-tête
     ui.horizontal_wrapped(|ui| {
         if ui
-            .button(if is_edit { "← Projet" } else { "← Projets" })
+            .button(if is_edit { "◀ Projet" } else { "◀ Projets" })
             .clicked()
         {
             if let Some(pid) = form.editing_project_id {
@@ -280,7 +280,8 @@ pub fn render_project_form(
                                 .corner_radius(CornerRadius::same(10))
                                 .inner_margin(Margin::same(10))
                                 .show(ui, |ui| {
-                                    ui.set_width((card_w - 20.0).max(110.0));
+                                    ui.vertical(|ui| {
+                                    ui.set_width((card_w - 24.0).max(110.0));
                                     ui.set_min_height(66.0);
                                     ui.label(
                                         RichText::new(format!(
@@ -298,6 +299,7 @@ pub fn render_project_form(
                                             .size(11.5)
                                             .color(desc_color),
                                     );
+                                    });
                                 });
 
                             let resp = ui.interact(
@@ -814,7 +816,7 @@ fn render_source_row(
                     );
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("✕").on_hover_text("Retirer cette source").clicked() {
+                    if ui.small_button("✖").on_hover_text("Retirer cette source").clicked() {
                         on_remove();
                     }
                 });

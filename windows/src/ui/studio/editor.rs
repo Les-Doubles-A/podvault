@@ -310,7 +310,7 @@ pub fn render_script_editor(
 
     // Barre d'en-tête
     ui.horizontal_wrapped(|ui| {
-        if ui.button("← Projet").clicked() {
+        if ui.button("◀ Projet").clicked() {
             if dirty {
                 editor.confirm_leave_open = true;
             } else {
@@ -549,18 +549,18 @@ pub fn render_script_editor(
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
                                             if ui
-                                                .small_button("✕")
+                                                .small_button("✖")
                                                 .on_hover_text("Supprimer ce repère sonore")
                                                 .clicked()
                                             {
                                                 op_remove = Some(cue_idx);
                                             }
                                             if cue_idx + 1 < total_cues
-                                                && ui.small_button("↓").clicked()
+                                                && ui.small_button("⬇").clicked()
                                             {
                                                 op_move_down = Some(cue_idx);
                                             }
-                                            if cue_idx > 0 && ui.small_button("↑").clicked() {
+                                            if cue_idx > 0 && ui.small_button("⬆").clicked() {
                                                 op_move_up = Some(cue_idx);
                                             }
                                         },
@@ -618,7 +618,7 @@ pub fn render_script_editor(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
                                         if ui
-                                            .small_button("✕")
+                                            .small_button("✖")
                                             .on_hover_text("Supprimer cette réplique")
                                             .clicked()
                                         {
@@ -633,7 +633,7 @@ pub fn render_script_editor(
                                         }
                                         if cue_idx + 1 < total_cues
                                             && ui
-                                                .small_button("↓")
+                                                .small_button("⬇")
                                                 .on_hover_text("Descendre")
                                                 .clicked()
                                         {
@@ -641,7 +641,7 @@ pub fn render_script_editor(
                                         }
                                         if cue_idx > 0
                                             && ui
-                                                .small_button("↑")
+                                                .small_button("⬆")
                                                 .on_hover_text("Monter")
                                                 .clicked()
                                         {

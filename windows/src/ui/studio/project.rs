@@ -90,7 +90,7 @@ pub fn render_project_detail(
 
     // Barre supérieure
     ui.horizontal_wrapped(|ui| {
-        if ui.button("← Projets").clicked() {
+        if ui.button("◀ Projets").clicked() {
             actions.push(StudioAction::OpenList);
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -259,7 +259,7 @@ pub fn render_project_detail(
                         if ui
                             .add_enabled(
                                 !any_open,
-                                egui::Button::new("✍ Écrire tous les scripts"),
+                                egui::Button::new("✏ Écrire tous les scripts"),
                             )
                             .clicked()
                         {
@@ -412,7 +412,7 @@ pub fn render_project_detail(
                         };
 
                         if ui
-                            .add_enabled(!has_open_job, egui::Button::new("✍ Écrire le script"))
+                            .add_enabled(!has_open_job, egui::Button::new("✏ Écrire le script"))
                             .on_hover_text(launch_tip)
                             .clicked()
                         {
@@ -422,7 +422,7 @@ pub fn render_project_detail(
                             });
                         }
 
-                        if ui.button("📝 Éditer le script").clicked() {
+                        if ui.button("📖 Éditer le script").clicked() {
                             actions.push(StudioAction::OpenScriptEditor {
                                 project_id: project.id,
                                 episode_id: ep.id,
@@ -436,7 +436,7 @@ pub fn render_project_detail(
                             launch_tip
                         };
                         if ui
-                            .add_enabled(audio_enabled, egui::Button::new("🎙 Produire l'audio"))
+                            .add_enabled(audio_enabled, egui::Button::new("🎤 Produire l'audio"))
                             .on_hover_text(audio_tip)
                             .clicked()
                         {
@@ -515,8 +515,12 @@ fn render_job_block(
                 ui.add(
                     ProgressBar::new(frac)
                         .fill(p.accent)
-                        .desired_height(14.0)
-                        .text(bar_text),
+                        .desired_height(8.0),
+                );
+                ui.label(
+                    RichText::new(bar_text)
+                        .size(11.5)
+                        .color(p.on_surface_variant),
                 );
             }
 
@@ -548,7 +552,7 @@ fn render_job_block(
                             if ui.button("⏸ Mettre en pause").clicked() {
                                 actions.push(StudioAction::PauseJob(job.id));
                             }
-                            if ui.button("✕ Annuler").clicked() {
+                            if ui.button("✖ Annuler").clicked() {
                                 actions.push(StudioAction::CancelJob(job.id));
                             }
                         }
@@ -556,7 +560,7 @@ fn render_job_block(
                             if accent_button(ui, p, "▶ Reprendre").clicked() {
                                 actions.push(StudioAction::ResumeJob(job.id));
                             }
-                            if ui.button("✕ Annuler").clicked() {
+                            if ui.button("✖ Annuler").clicked() {
                                 actions.push(StudioAction::CancelJob(job.id));
                             }
                         }

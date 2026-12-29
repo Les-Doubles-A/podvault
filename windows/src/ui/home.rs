@@ -41,7 +41,7 @@ pub fn render_home(
         });
         ui.add_space(8.0);
 
-        if !has_watched_folders || episodes.is_empty() {
+        if episodes.is_empty() {
             card_frame(p).show(ui, |ui| {
                 ui.vertical_centered(|ui| {
                     ui.add_space(16.0);
@@ -55,7 +55,7 @@ pub fn render_home(
                     ui.label(
                         RichText::new(
                             "Lecteur et gestionnaire de podcasts 100 % local pour Windows.\n\
-                             Aucun compte, aucun réseau, vos fichiers audio ne sont jamais modifiés ni déplacés.",
+                             Aucun compte requis, vos fichiers audio ne sont jamais modifiés ni déplacés.",
                         )
                         .color(p.on_surface_variant),
                     );

@@ -82,7 +82,7 @@ pub fn render_player_screen(
     ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         ui.horizontal(|ui| {
             if let Some(pod) = podcast {
-                if ui.button(format!("← {}", pod.display_title())).clicked() {
+                if ui.button(format!("◀ {}", pod.display_title())).clicked() {
                     actions.push(AppAction::Navigate(Screen::PodcastDetail(pod.id)));
                 }
             }
@@ -422,7 +422,7 @@ pub fn render_mini_player(
                         actions.push(AppAction::Navigate(Screen::Queue));
                     }
                     if ui
-                        .button("⤢")
+                        .button("🗖")
                         .on_hover_text("Ouvrir le lecteur complet")
                         .clicked()
                     {
@@ -537,13 +537,13 @@ pub fn render_queue_screen(
                         ui.label(RichText::new(sub).color(p.on_surface_variant).size(12.0));
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("✕").on_hover_text("Retirer").clicked() {
+                        if ui.button("✖").on_hover_text("Retirer").clicked() {
                             actions.push(AppAction::QueueRemoveAt(idx));
                         }
-                        if idx + 1 < queue.len() && ui.button("↓").clicked() {
+                        if idx + 1 < queue.len() && ui.button("⬇").clicked() {
                             actions.push(AppAction::QueueMoveDown(idx));
                         }
-                        if idx > 0 && ui.button("↑").clicked() {
+                        if idx > 0 && ui.button("⬆").clicked() {
                             actions.push(AppAction::QueueMoveUp(idx));
                         }
                         if ui.button("▶").on_hover_text("Lire maintenant").clicked() {

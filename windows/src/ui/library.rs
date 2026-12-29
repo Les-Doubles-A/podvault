@@ -203,7 +203,7 @@ pub fn render_podcast_detail(
     actions: &mut Vec<AppAction>,
 ) {
     ui.horizontal(|ui| {
-        if ui.button("← Bibliothèque").clicked() {
+        if ui.button("◀ Bibliothèque").clicked() {
             actions.push(AppAction::Navigate(Screen::Library));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -394,7 +394,7 @@ pub fn render_podcast_detail(
                             actions.push(AppAction::OpenEditEpisode(ep.id));
                         }
                         if ui
-                            .button(if ep.is_played { "↺" } else { "✓" })
+                            .button(if ep.is_played { "↺" } else { "✔" })
                             .on_hover_text(if ep.is_played {
                                 "Marquer non lu"
                             } else {
@@ -447,7 +447,7 @@ pub fn render_duplicates(
     actions: &mut Vec<AppAction>,
 ) {
     ui.horizontal(|ui| {
-        if ui.button("← Bibliothèque").clicked() {
+        if ui.button("◀ Bibliothèque").clicked() {
             actions.push(AppAction::Navigate(Screen::Library));
         }
         ui.heading(RichText::new("Doublons potentiels").size(22.0).strong());

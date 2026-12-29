@@ -77,6 +77,10 @@ pub enum StudioAction {
         has_active_job: bool,
     },
     ConfirmDeleteProject(i64),
+    ConfirmGenerateScript {
+        project_id: i64,
+        episode_id: Option<i64>,
+    },
     StartGenerateScript {
         project_id: i64,
         episode_id: Option<i64>,
@@ -133,6 +137,8 @@ pub struct StudioUiState {
     pub editor: Option<ScriptEditorState>,
     pub delete_modal: Option<DeleteProjectModal>,
     pub voice_install_confirm_open: bool,
+    /// Réécriture demandée alors qu'un script existe déjà : (projet, épisode ou tous).
+    pub rewrite_confirm: Option<(i64, Option<i64>)>,
     pub audio_cache_bytes: u64,
     pub agy_available: bool,
     pub pending_source_rxs: Vec<(Option<i64>, mpsc::Receiver<Result<Source, String>>)>,
@@ -149,6 +155,7 @@ impl Default for StudioUiState {
             editor: None,
             delete_modal: None,
             voice_install_confirm_open: false,
+            rewrite_confirm: None,
             audio_cache_bytes: 0,
             agy_available: false,
             pending_source_rxs: Vec::new(),
@@ -159,6 +166,17 @@ impl Default for StudioUiState {
 }
 
 impl StudioUiState {
+    /// Vrai si l'écriture demandée remplacerait au moins un script existant.
+    pub fn would_replace_script(&self, project_id: i64, episode_id: Option<i64>) -> bool {
+        self.snapshot
+            .episodes_by_project
+            .get(&project_id)
+            .is_some_and(|eps| {
+                eps.iter()
+                    .any(|e| e.has_script && episode_id.is_none_or(|id| id == e.id))
+            })
+    }
+
     pub fn has_async_operations(&self) -> bool {
         !self.pending_source_rxs.is_empty() || self.pending_delete.is_some()
     }
@@ -295,7 +313,7 @@ pub fn render_studio_screen(
         }
         StudioView::AudioSettings => {
             ui.horizontal_wrapped(|ui| {
-                if ui.button("← Projets").clicked() {
+                if ui.button("◀ Projets").clicked() {
                     actions.push(StudioAction::OpenList);
                 }
                 ui.heading(RichText::new("Réglages audio du Studio").size(24.0).strong());
@@ -401,7 +419,7 @@ fn render_projects_list(
                         .color(p.on_surface_variant),
                 );
                 ui.add_space(16.0);
-                if accent_button(ui, p, "🎙 Nouveau podcast").clicked() {
+                if accent_button(ui, p, "🎤 Nouveau podcast").clicked() {
                     actions.push(StudioAction::OpenNewProject);
                 }
                 ui.add_space(18.0);
@@ -511,9 +529,9 @@ fn render_project_card(
             ui.add(
                 ProgressBar::new(frac)
                     .fill(p.accent)
-                    .desired_height(12.0)
-                    .text(label),
+                    .desired_height(8.0),
             );
+            ui.label(RichText::new(label).size(11.5).color(p.on_surface_variant));
         }
     });
 }
@@ -767,6 +785,32 @@ pub fn render_studio_modals(
                 actions.push(StudioAction::OpenProject(pid));
             }
         }
+    }
+
+    // Confirmation avant de remplacer un script existant (peut-être retouché à la main)
+    if let Some((project_id, episode_id)) = state.rewrite_confirm {
+        egui::Window::new("Remplacer le script ?")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_max_width(420.0);
+                ui.label(if episode_id.is_some() {
+                    "Cet épisode a déjà un script. Une nouvelle écriture le remplacera, avec vos modifications."
+                } else {
+                    "Des épisodes ont déjà un script. Une nouvelle écriture les remplacera tous, avec vos modifications."
+                });
+                ui.add_space(10.0);
+                ui.horizontal_wrapped(|ui| {
+                    if accent_button(ui, p, "Réécrire").clicked() {
+                        actions.push(StudioAction::ConfirmGenerateScript { project_id, episode_id });
+                        state.rewrite_confirm = None;
+                    }
+                    if ui.button("Garder le script").clicked() {
+                        state.rewrite_confirm = None;
+                    }
+                });
+            });
     }
 
     // 3. Confirmation avant installation du moteur de voix (taille annoncée AVANT)

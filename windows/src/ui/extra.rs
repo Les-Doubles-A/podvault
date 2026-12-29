@@ -645,7 +645,7 @@ pub fn render_settings(
             ui.label(RichText::new("À propos de PodVault").size(16.0).strong());
             ui.label(
                 RichText::new(format!(
-                    "PodVault Windows v{} — 100 % local, hors-ligne, écrit en Rust.\n\
+                    "PodVault Windows v{} — local, écrit en Rust.\n\
                      Vos fichiers audio ne sont jamais déplacés, modifiés ni supprimés.",
                     env!("CARGO_PKG_VERSION")
                 ))
@@ -690,7 +690,7 @@ pub fn render_dictionary(
             *show_suggestions = false;
             actions.push(AppAction::LookupWord(query.trim().to_string()));
         }
-        if !query.is_empty() && ui.button("✕").on_hover_text("Effacer").clicked() {
+        if !query.is_empty() && ui.button("✖").on_hover_text("Effacer").clicked() {
             query.clear();
             *show_suggestions = false;
         }

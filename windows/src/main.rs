@@ -74,6 +74,34 @@ mod tests {
         let default_blank = resolve_data_dir_with(Some("   "));
         assert_eq!(default_none, default_blank);
     }
+
+    /// Un symbole absent des polices d'egui s'affiche comme un carré vide.
+    #[test]
+    fn every_interface_symbol_exists_in_the_bundled_fonts() {
+        let fonts = egui::epaint::text::Fonts::new(1.0, 1024, egui::FontDefinitions::default());
+        let id = egui::FontId::proportional(14.0);
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let ui_files = walkdir::WalkDir::new(src.join("ui"))
+            .into_iter()
+            .flatten()
+            .map(|e| e.into_path())
+            .filter(|p| p.extension().is_some_and(|x| x == "rs"));
+        let mut missing = Vec::new();
+        for file in ui_files.chain([src.join("app.rs")]) {
+            let text = std::fs::read_to_string(&file).unwrap();
+            for (n, line) in text.lines().enumerate() {
+                if line.trim_start().starts_with("//") {
+                    continue;
+                }
+                for c in line.chars().filter(|&c| c >= '\u{2190}' && c != '\u{fe0f}') {
+                    if !fonts.has_glyph(&id, c) {
+                        missing.push(format!("{}:{} {c} U+{:04X}", file.display(), n + 1, c as u32));
+                    }
+                }
+            }
+        }
+        assert!(missing.is_empty(), "{}", missing.join("\n"));
+    }
 }
 
 fn main() -> eframe::Result<()> {

@@ -229,7 +229,7 @@ pub fn render_voice_engine_row(
                             .color(p.on_surface_variant),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("✕ Annuler").clicked() {
+                        if ui.button("✖ Annuler").clicked() {
                             on_cancel_install();
                         }
                     });
