@@ -676,15 +676,7 @@ fn run_cancellable_command(
     let stderr_tail_clone = Arc::clone(&stderr_tail);
     let stderr_handle = child.stderr.take().map(|err| {
         thread::spawn(move || {
-            let reader = BufReader::new(err);
-            for line in reader.lines().map_while(Result::ok) {
-                if let Ok(mut buf) = stderr_tail_clone.lock() {
-                    if buf.len() >= STDERR_TAIL_LIMIT {
-                        buf.pop_front();
-                    }
-                    buf.push_back(line);
-                }
-            }
+            drain_stderr(BufReader::new(err), &stderr_tail_clone);
         })
     });
 
@@ -1081,6 +1073,29 @@ pub struct ProcessVoiceEngine {
     stopped: bool,
 }
 
+/// Lit stderr jusqu'à la fin du processus, quel que soit l'encodage : `cmd.exe` écrit dans la
+/// page de code locale (« exécutable » n'y est pas de l'UTF-8). Cesser de lire fermerait le
+/// tuyau et ferait planter le worker à sa prochaine écriture.
+fn drain_stderr(mut reader: impl BufRead, tail: &Mutex<VecDeque<String>>) {
+    let mut raw = Vec::new();
+    loop {
+        raw.clear();
+        match reader.read_until(b'\n', &mut raw) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+        let line = String::from_utf8_lossy(&raw).trim_end_matches(['\r', '\n']).to_string();
+        if let Ok(mut buf) = tail.lock() {
+            if buf.len() >= STDERR_TAIL_LIMIT {
+                buf.pop_front();
+            }
+            buf.push_back(line);
+        }
+    }
+}
+
 impl ProcessVoiceEngine {
     /// Écrit `voice_worker.py` sur disque dans `script_dir` puis lance le processus persistant.
     pub fn spawn(
@@ -1151,15 +1166,7 @@ impl ProcessVoiceEngine {
         )));
         let stderr_clone = Arc::clone(&stderr_tail);
         thread::spawn(move || {
-            let reader = BufReader::new(stderr);
-            for line in reader.lines().map_while(Result::ok) {
-                if let Ok(mut buf) = stderr_clone.lock() {
-                    if buf.len() >= STDERR_TAIL_LIMIT {
-                        buf.pop_front();
-                    }
-                    buf.push_back(line);
-                }
-            }
+            drain_stderr(BufReader::new(stderr), &stderr_clone);
         });
 
         Ok(Self {
@@ -3206,5 +3213,14 @@ for raw in sys.stdin:
         let info = engine.info(&cancel).unwrap();
         assert!(info.cuda_available, "CUDA requis pour ce test GPU");
         engine.shutdown().unwrap();
+    }
+
+    #[test]
+    fn stderr_keeps_being_read_after_non_utf8_bytes() {
+        let tail = Mutex::new(VecDeque::new());
+        drain_stderr(&b"ou un programme ex\x82cutable\r\nsuite\n"[..], &tail);
+        let lines = tail.into_inner().unwrap();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[1], "suite");
     }
 }
