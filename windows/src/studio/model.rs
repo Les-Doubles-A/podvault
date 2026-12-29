@@ -80,6 +80,7 @@ pub enum SoundLevel {
 impl SoundLevel {
     pub const ALL: [Self; 3] = [Self::None, Self::Light, Self::Cinema];
 
+    #[cfg(test)]
     pub fn as_str(self) -> &'static str {
         match self {
             Self::None => "none",
@@ -119,8 +120,10 @@ pub enum VoiceQuality {
 }
 
 impl VoiceQuality {
+    #[cfg(test)]
     pub const ALL: [Self; 3] = [Self::Draft, Self::Standard, Self::High];
 
+    #[cfg(test)]
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Draft => "draft",
@@ -321,6 +324,45 @@ impl Source {
         self.project_id = project_id;
         self
     }
+}
+
+/// Version légère d'une source pour l'interface (sans charger son contenu complet).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceSummary {
+    pub id: i64,
+    pub kind: SourceKind,
+    pub title: String,
+    pub content_chars: usize,
+}
+
+/// Version légère d'un épisode Studio pour l'interface (sans charger `script_json`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EpisodeSummary {
+    pub id: i64,
+    pub episode_number: i32,
+    pub title: String,
+    pub status: StudioEpisodeStatus,
+    pub has_script: bool,
+    pub audio_path: Option<String>,
+    pub library_episode_id: Option<i64>,
+}
+
+/// Horodatage d'un chapitre écrit dans `<ep>.chapitres.json` et affiché dans l'écran projet.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChapterTimestamp {
+    pub index: usize,
+    pub title: String,
+    pub start_s: f64,
+    pub start_ms: i64,
+}
+
+/// Fichier compagnon `<ep>.chapitres.json`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EpisodeChaptersFile {
+    pub version: u32,
+    pub episode_title: String,
+    pub duration_ms: i64,
+    pub chapters: Vec<ChapterTimestamp>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

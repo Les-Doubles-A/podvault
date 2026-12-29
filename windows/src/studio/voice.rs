@@ -79,13 +79,6 @@ impl ModelVariant {
         }
     }
 
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Standard => "standard",
-            Self::High => "high",
-        }
-    }
-
     pub fn model_id(self) -> &'static str {
         match self {
             Self::Standard => MODEL_BASE_STANDARD_ID,
@@ -108,6 +101,7 @@ impl ModelVariant {
     }
 }
 
+#[cfg(test)]
 pub fn required_vram_bytes(quality: VoiceQuality) -> u64 {
     ModelVariant::from_quality(quality).required_vram_bytes()
 }
@@ -276,6 +270,7 @@ fn bytes_to_gib(bytes: u64) -> f64 {
 // Gestion de l'installation à la demande (%LOCALAPPDATA%/.../studio-voix)
 // ============================================================================
 
+#[cfg(test)]
 pub fn default_voice_root() -> PathBuf {
     directories::ProjectDirs::from("com", "podvault", "PodVault")
         .map(|d| d.data_local_dir().join(VOICE_SUBDIR_NAME))
@@ -1665,6 +1660,8 @@ pub struct EpisodeSynthOptions {
     pub base_model_path: Option<PathBuf>,
 }
 
+// Statistiques de cache et références vocales utilisées par les diagnostics et tests.
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct SynthesizedEpisode {
     /// Un chemin WAV par `Cue::Line`, strictement dans l'ordre logique du script.
@@ -1744,7 +1741,6 @@ pub fn synthesize_episode(
         meta_path: PathBuf,
         ref_text: String,
         seed: u64,
-        cached: bool,
     }
 
     let mut ref_plans: HashMap<String, SpeakerRefPlan<'_>> = HashMap::new();
@@ -1792,7 +1788,6 @@ pub fn synthesize_episode(
                 meta_path,
                 ref_text,
                 seed,
-                cached,
             },
         );
     }
@@ -1805,7 +1800,6 @@ pub fn synthesize_episode(
         text: String,
         seed: u64,
         wav_path: PathBuf,
-        cached: bool,
     }
 
     let stable_keys = script_line_stable_keys(script);
@@ -1835,7 +1829,6 @@ pub fn synthesize_episode(
             text: text.to_string(),
             seed,
             wav_path,
-            cached,
         });
     }
 

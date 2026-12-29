@@ -154,6 +154,7 @@ impl AgyEngine {
         }
     }
 
+    #[cfg(test)]
     pub fn with_executable(mut self, path: impl Into<PathBuf>) -> Self {
         let path = path.into();
         if path.as_os_str().to_string_lossy().trim().is_empty() {
@@ -164,6 +165,7 @@ impl AgyEngine {
         self
     }
 
+    #[cfg(test)]
     pub fn with_model(mut self, model: impl Into<String>) -> Self {
         let model = model.into();
         if !model.trim().is_empty() {
@@ -172,17 +174,10 @@ impl AgyEngine {
         self
     }
 
+    #[cfg(test)]
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
         self
-    }
-
-    pub fn model(&self) -> &str {
-        &self.model
-    }
-
-    pub fn timeout(&self) -> Duration {
-        self.timeout
     }
 
     /// Indique si l'exécutable `agy` peut être localisé.

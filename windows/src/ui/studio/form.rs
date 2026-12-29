@@ -1,6 +1,7 @@
 use crate::studio::model::{
-    Mode, Participant, Project, ProjectSettings, SoundLevel, Source, SourceKind, VoiceQuality,
-    MAX_EPISODE_COUNT, MAX_PARTICIPANTS, MAX_TARGET_MINUTES, MIN_PARTICIPANTS, MIN_TARGET_MINUTES,
+    Mode, Participant, Project, ProjectSettings, SoundLevel, Source, SourceKind, SourceSummary,
+    VoiceQuality, MAX_EPISODE_COUNT, MAX_PARTICIPANTS, MAX_TARGET_MINUTES, MIN_PARTICIPANTS,
+    MIN_TARGET_MINUTES,
 };
 use crate::studio::service::SourceInput;
 use crate::theme::Palette;
@@ -121,7 +122,7 @@ pub fn render_project_form(
     ui: &mut Ui,
     p: Palette,
     form: &mut ProjectFormState,
-    persisted_sources: &[Source],
+    persisted_sources: &[SourceSummary],
     imports_in_flight: usize,
     actions: &mut Vec<StudioAction>,
 ) {
@@ -569,7 +570,7 @@ fn render_sources_card(
     ui: &mut Ui,
     p: Palette,
     form: &mut ProjectFormState,
-    persisted_sources: &[Source],
+    persisted_sources: &[SourceSummary],
     imports_in_flight: usize,
     hovering_files: bool,
     actions: &mut Vec<StudioAction>,
@@ -755,14 +756,15 @@ fn render_sources_card(
             ui.add_space(8.0);
             if is_edit {
                 for src in persisted_sources {
-                    render_source_row(ui, p, src, || {
+                    render_source_row(ui, p, src.kind, &src.title, src.content_chars, || {
                         actions.push(StudioAction::DeleteSource(src.id));
                     });
                 }
             } else {
                 let mut remove_idx: Option<usize> = None;
                 for (idx, src) in form.staged_sources.iter().enumerate() {
-                    render_source_row(ui, p, src, || {
+                    let chars = src.content.chars().count();
+                    render_source_row(ui, p, src.kind, &src.title, chars, || {
                         remove_idx = Some(idx);
                     });
                 }
@@ -774,7 +776,14 @@ fn render_sources_card(
     });
 }
 
-fn render_source_row(ui: &mut Ui, p: Palette, src: &Source, mut on_remove: impl FnMut()) {
+fn render_source_row(
+    ui: &mut Ui,
+    p: Palette,
+    kind: SourceKind,
+    title: &str,
+    content_chars: usize,
+    mut on_remove: impl FnMut(),
+) {
     egui::Frame::new()
         .fill(p.surface_container)
         .corner_radius(CornerRadius::same(8))
@@ -786,19 +795,18 @@ fn render_source_row(ui: &mut Ui, p: Palette, src: &Source, mut on_remove: impl 
                     ui,
                     p.primary_container,
                     p.on_primary_container,
-                    source_kind_label(src.kind),
+                    source_kind_label(kind),
                 );
-                let words = src.content.split_whitespace().count();
                 ui.add(
-                    egui::Label::new(RichText::new(&src.title).strong().size(13.0))
+                    egui::Label::new(RichText::new(title).strong().size(13.0))
                         .truncate(),
                 );
                 ui.label(
-                    RichText::new(format!("({} mots)", format_number_fr(words)))
+                    RichText::new(format!("({} car.)", format_number_fr(content_chars)))
                         .size(11.5)
                         .color(p.on_surface_variant),
                 );
-                if src.kind == SourceKind::Topic {
+                if kind == SourceKind::Topic {
                     ui.label(
                         RichText::new("· non sourcé")
                             .size(11.5)

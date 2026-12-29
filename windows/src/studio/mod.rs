@@ -1,6 +1,3 @@
-// Conservé tant que l'exécuteur et l'interface ne consomment pas toute l'API de Studio.
-#![allow(dead_code)]
-
 pub mod agy;
 pub mod jobs;
 pub mod mix;

@@ -1,4 +1,7 @@
-use crate::studio::model::{Job, JobStatus, Project, ProjectSettings, Source, StudioEpisode};
+use crate::studio::model::{
+    EpisodeSummary, Job, JobStatus, Project, ProjectSettings, Source, SourceSummary, StudioEpisode,
+    StudioEpisodeStatus,
+};
 use rusqlite::types::Type;
 use rusqlite::{params, Connection, OptionalExtension, Result};
 use std::borrow::Borrow;
@@ -74,9 +77,32 @@ pub fn migrate(conn: &Connection) -> Result<()> {
         );
         CREATE INDEX IF NOT EXISTS idx_studio_jobs_project_id ON studio_jobs(project_id);
         CREATE INDEX IF NOT EXISTS idx_studio_jobs_status ON studio_jobs(status);
+
+        CREATE TABLE IF NOT EXISTS studio_project_state (
+            project_id INTEGER PRIMARY KEY REFERENCES studio_projects(id) ON DELETE CASCADE,
+            sources_fingerprint TEXT NOT NULL DEFAULT '',
+            plan_fingerprint TEXT NOT NULL DEFAULT '',
+            prepared_sources_json TEXT,
+            series_plan_json TEXT,
+            line_seed_overrides_json TEXT NOT NULL DEFAULT '{}',
+            updated_at INTEGER NOT NULL
+        );
         ",
     )?;
     Ok(())
+}
+
+/// État persistant d'un projet Studio partagé entre les tâches :
+/// sources condensées, plan de série (avec empreintes d'invalidation) et surcharges de graines par réplique.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectStateRow {
+    pub project_id: i64,
+    pub sources_fingerprint: String,
+    pub plan_fingerprint: String,
+    pub prepared_sources_json: Option<String>,
+    pub series_plan_json: Option<String>,
+    pub line_seed_overrides_json: String,
+    pub updated_at: i64,
 }
 
 /// Accès SQLite aux données Studio.
@@ -97,6 +123,7 @@ impl StudioStore<Connection> {
         Ok(Self { conn })
     }
 
+    #[cfg(test)]
     pub fn open_in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory()?;
         conn.busy_timeout(DEFAULT_BUSY_TIMEOUT)?;
@@ -106,6 +133,7 @@ impl StudioStore<Connection> {
     }
 }
 
+#[cfg(test)]
 impl<'a> StudioStore<&'a Connection> {
     pub fn from_ref(conn: &'a Connection) -> Self {
         Self { conn }
@@ -208,6 +236,7 @@ impl<C: Borrow<Connection>> StudioStore<C> {
         Ok(self.conn().last_insert_rowid())
     }
 
+    #[cfg(test)]
     pub fn get_source(&self, id: i64) -> Result<Option<Source>> {
         self.conn()
             .query_row(
@@ -228,20 +257,23 @@ impl<C: Borrow<Connection>> StudioStore<C> {
         rows.collect()
     }
 
-    pub fn update_source(&self, source: &Source) -> Result<()> {
-        self.conn().execute(
-            "UPDATE studio_sources
-             SET kind = ?1, title = ?2, origin = ?3, content = ?4
-             WHERE id = ?5",
-            params![
-                source.kind.as_str(),
-                source.title,
-                source.origin,
-                source.content,
-                source.id
-            ],
+    /// Liste légère des sources sans transférer leur colonne `content`.
+    pub fn list_source_summaries_for_project(&self, project_id: i64) -> Result<Vec<SourceSummary>> {
+        let mut stmt = self.conn().prepare(
+            "SELECT id, kind, title, LENGTH(content)
+             FROM studio_sources WHERE project_id = ?1 ORDER BY created_at ASC, id ASC",
         )?;
-        Ok(())
+        let rows = stmt.query_map(params![project_id], |r| {
+            let kind_raw: String = r.get(1)?;
+            let chars_len: i64 = r.get(3)?;
+            Ok(SourceSummary {
+                id: r.get(0)?,
+                kind: Self::parse_column(1, kind_raw)?,
+                title: r.get(2)?,
+                content_chars: usize::try_from(chars_len.max(0)).unwrap_or(0),
+            })
+        })?;
+        rows.collect()
     }
 
     pub fn delete_source(&self, id: i64) -> Result<()> {
@@ -292,6 +324,33 @@ impl<C: Borrow<Connection>> StudioStore<C> {
              FROM studio_episodes WHERE project_id = ?1 ORDER BY episode_number ASC, id ASC",
         )?;
         let rows = stmt.query_map(params![project_id], Self::map_episode)?;
+        rows.collect()
+    }
+
+    /// Liste légère des épisodes sans transférer `script_json`.
+    pub fn list_episode_summaries_for_project(
+        &self,
+        project_id: i64,
+    ) -> Result<Vec<EpisodeSummary>> {
+        let mut stmt = self.conn().prepare(
+            "SELECT id, episode_number, title, status,
+                    (script_json IS NOT NULL AND TRIM(script_json) != '') AS has_script,
+                    audio_path, library_episode_id
+             FROM studio_episodes WHERE project_id = ?1 ORDER BY episode_number ASC, id ASC",
+        )?;
+        let rows = stmt.query_map(params![project_id], |r| {
+            let status_raw: String = r.get(3)?;
+            let has_script: i64 = r.get(4)?;
+            Ok(EpisodeSummary {
+                id: r.get(0)?,
+                episode_number: r.get(1)?,
+                title: r.get(2)?,
+                status: Self::parse_column(3, status_raw)?,
+                has_script: has_script != 0,
+                audio_path: r.get(5)?,
+                library_episode_id: r.get(6)?,
+            })
+        })?;
         rows.collect()
     }
 
@@ -368,6 +427,17 @@ impl<C: Borrow<Connection>> StudioStore<C> {
         rows.collect()
     }
 
+    /// Liste légère des tâches pour l'interface (sans charger `checkpoint_json`).
+    pub fn list_jobs_lightweight_for_project(&self, project_id: i64) -> Result<Vec<Job>> {
+        let mut stmt = self.conn().prepare(
+            "SELECT id, project_id, episode_id, kind, status, current_step, progress_done,
+                    progress_total, error, NULL, created_at, updated_at
+             FROM studio_jobs WHERE project_id = ?1 ORDER BY created_at DESC, id DESC",
+        )?;
+        let rows = stmt.query_map(params![project_id], Self::map_job)?;
+        rows.collect()
+    }
+
     pub fn list_jobs_by_status(&self, status: JobStatus) -> Result<Vec<Job>> {
         let mut stmt = self.conn().prepare(
             "SELECT id, project_id, episode_id, kind, status, current_step, progress_done,
@@ -376,35 +446,6 @@ impl<C: Borrow<Connection>> StudioStore<C> {
         )?;
         let rows = stmt.query_map(params![status.as_str()], Self::map_job)?;
         rows.collect()
-    }
-
-    pub fn update_job(&self, job: &Job) -> Result<()> {
-        self.conn().execute(
-            "UPDATE studio_jobs
-             SET episode_id = ?1, kind = ?2, status = ?3, current_step = ?4,
-                 progress_done = ?5, progress_total = ?6, error = ?7,
-                 checkpoint_json = ?8, updated_at = ?9
-             WHERE id = ?10",
-            params![
-                job.episode_id,
-                job.kind.as_str(),
-                job.status.as_str(),
-                job.current_step,
-                job.progress_done as i64,
-                job.progress_total as i64,
-                job.error,
-                job.checkpoint_json,
-                job.updated_at,
-                job.id
-            ],
-        )?;
-        Ok(())
-    }
-
-    pub fn delete_job(&self, id: i64) -> Result<()> {
-        self.conn()
-            .execute("DELETE FROM studio_jobs WHERE id = ?1", params![id])?;
-        Ok(())
     }
 
     pub fn update_job_progress(
@@ -480,8 +521,60 @@ impl<C: Borrow<Connection>> StudioStore<C> {
         Ok(changed > 0)
     }
 
+    // --- État durable du projet (sources condensées, plan, graines de répliques) ---
+
+    pub fn get_project_state(&self, project_id: i64) -> Result<Option<ProjectStateRow>> {
+        self.conn()
+            .query_row(
+                "SELECT project_id, sources_fingerprint, plan_fingerprint,
+                        prepared_sources_json, series_plan_json, line_seed_overrides_json,
+                        updated_at
+                 FROM studio_project_state WHERE project_id = ?1",
+                params![project_id],
+                |r| {
+                    Ok(ProjectStateRow {
+                        project_id: r.get(0)?,
+                        sources_fingerprint: r.get(1)?,
+                        plan_fingerprint: r.get(2)?,
+                        prepared_sources_json: r.get(3)?,
+                        series_plan_json: r.get(4)?,
+                        line_seed_overrides_json: r.get(5)?,
+                        updated_at: r.get(6)?,
+                    })
+                },
+            )
+            .optional()
+    }
+
+    pub fn upsert_project_state(&self, state: &ProjectStateRow) -> Result<()> {
+        self.conn().execute(
+            "INSERT INTO studio_project_state
+                (project_id, sources_fingerprint, plan_fingerprint,
+                 prepared_sources_json, series_plan_json, line_seed_overrides_json, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(project_id) DO UPDATE SET
+                 sources_fingerprint = excluded.sources_fingerprint,
+                 plan_fingerprint = excluded.plan_fingerprint,
+                 prepared_sources_json = excluded.prepared_sources_json,
+                 series_plan_json = excluded.series_plan_json,
+                 line_seed_overrides_json = excluded.line_seed_overrides_json,
+                 updated_at = excluded.updated_at",
+            params![
+                state.project_id,
+                state.sources_fingerprint,
+                state.plan_fingerprint,
+                state.prepared_sources_json,
+                state.series_plan_json,
+                state.line_seed_overrides_json,
+                state.updated_at
+            ],
+        )?;
+        Ok(())
+    }
+
     /// Au démarrage, passe les tâches restées en `Running` à `Paused`
-    /// tout en conservant leur checkpoint, étape et progression.
+    /// tout en conservant leur checkpoint, étape et progression, et remet dans un état
+    /// cohérent tout épisode resté bloqué sur `Scripting` ou `Synthesizing`.
     pub fn recover_interrupted_jobs(&self, now: i64) -> Result<usize> {
         let changed = self.conn().execute(
             "UPDATE studio_jobs
@@ -489,7 +582,51 @@ impl<C: Borrow<Connection>> StudioStore<C> {
              WHERE status = ?3",
             params![JobStatus::Paused.as_str(), now, JobStatus::Running.as_str()],
         )?;
+        self.recover_stuck_episodes(now)?;
         Ok(changed)
+    }
+
+    /// Remet dans un état stable tout épisode resté sur `Scripting` ou `Synthesizing`
+    /// après un arrêt brutal ou un redémarrage.
+    pub fn recover_stuck_episodes(&self, now: i64) -> Result<usize> {
+        let mut stmt = self.conn().prepare(
+            "SELECT id, (script_json IS NOT NULL AND TRIM(script_json) != ''), audio_path
+             FROM studio_episodes
+             WHERE status IN (?1, ?2)",
+        )?;
+        let stuck: Vec<(i64, bool, Option<String>)> = stmt
+            .query_map(
+                params![
+                    StudioEpisodeStatus::Scripting.as_str(),
+                    StudioEpisodeStatus::Synthesizing.as_str()
+                ],
+                |r| {
+                    let has_script: i64 = r.get(1)?;
+                    Ok((r.get(0)?, has_script != 0, r.get(2)?))
+                },
+            )?
+            .collect::<Result<Vec<_>>>()?;
+        drop(stmt);
+
+        let mut recovered = 0usize;
+        for (ep_id, has_script, audio_path) in stuck {
+            let has_audio_file = audio_path
+                .as_deref()
+                .map(|p| !p.trim().is_empty() && Path::new(p).is_file())
+                .unwrap_or(false);
+            let target = if has_script && has_audio_file {
+                StudioEpisodeStatus::Ready
+            } else if has_script {
+                StudioEpisodeStatus::ScriptReady
+            } else {
+                StudioEpisodeStatus::Draft
+            };
+            recovered += self.conn().execute(
+                "UPDATE studio_episodes SET status = ?1, updated_at = ?2 WHERE id = ?3",
+                params![target.as_str(), now, ep_id],
+            )?;
+        }
+        Ok(recovered)
     }
 
     // --- Mapping lignes SQL ---
