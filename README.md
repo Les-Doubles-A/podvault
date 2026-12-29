@@ -51,6 +51,25 @@ L’application de production active R8 et la réduction des ressources.
 - Thème clair/sombre, couleurs dynamiques sur les versions Android compatibles,
   états vides et affichage adaptatif de la grille.
 
+## Studio (Windows, facultatif)
+
+Le Studio crée des podcasts à partir de vos documents, de pages web, d’un texte
+collé ou d’un simple sujet : six formats (immersion, briefing, exploration,
+débat, interview, cours), un à quatre participants, épisode seul ou série,
+d’une minute à une heure et demie par épisode. Le script reste modifiable avant
+la production.
+
+- **Écriture** : la CLI Antigravity (`agy`), installée et connectée séparément.
+  Le contenu de vos sources est alors envoyé à ce service. C’est la seule partie
+  du Studio qui transmet vos textes.
+- **Voix** : Qwen3-TTS, sur votre ordinateur. Il faut une carte NVIDIA (8 Go
+  conseillés) et `uv` ; l’installation du moteur et des modèles pèse environ
+  13,5 Go et ne démarre qu’après votre accord.
+- **Durée de production** : sur une GTX 1070 Ti, comptez entre 1,3 et 2 fois la
+  durée de l’épisode pour les voix, plus le temps d’écriture.
+
+Sans le Studio, l’application Windows garde son fonctionnement local habituel.
+
 ## Architecture et données
 
 Le service locator manuel de `PodVaultApplication` partage Room, DataStore,
@@ -82,8 +101,8 @@ Compose restent à réaliser.
 ### Windows (Rust)
 
 Téléchargez depuis la [dernière release](https://github.com/Les-Doubles-A/podvault/releases/latest) :
-- **`PodVault-Setup-0.4.3-alpha.exe`** : installeur Windows classique (Inno Setup, sans privilèges administrateur requis)
-- **`podvault-0.4.3-alpha-windows-x64.exe`** : exécutable portable autonome (aucune dépendance externe)
+- **`PodVault-Setup-0.5.0-alpha.exe`** : installeur Windows classique (Inno Setup, sans privilèges administrateur requis)
+- **`podvault-0.5.0-alpha-windows-x64.exe`** : exécutable portable autonome (aucune dépendance externe)
 
 #### Compiler la version Windows depuis les sources
 

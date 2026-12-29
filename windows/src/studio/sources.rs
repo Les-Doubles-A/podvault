@@ -20,7 +20,7 @@ pub const MAX_WEB_BODY_BYTES: usize = 10 * 1024 * 1024; // 10 Mo max
 pub const WEB_TIMEOUT_SECS: u64 = 15;
 pub const MAX_WEB_REDIRECTS: usize = 5;
 
-const USER_AGENT: &str = "PodVault/0.4.3 (https://github.com/Les-Doubles-A/podvault)";
+const USER_AGENT: &str = concat!("PodVault/", env!("CARGO_PKG_VERSION"), " (https://github.com/Les-Doubles-A/podvault)");
 const FORBIDDEN_IP_MESSAGE: &str =
     "Adresse locale ou privée refusée pour des raisons de sécurité.";
 
