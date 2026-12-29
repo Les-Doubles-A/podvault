@@ -4,6 +4,7 @@ use crate::model::{
 use rusqlite::{params, Connection, OptionalExtension, Result};
 use std::collections::HashMap;
 use std::path::Path;
+use std::time::Duration;
 
 pub struct Database {
     conn: Connection,
@@ -15,6 +16,7 @@ impl Database {
             let _ = std::fs::create_dir_all(parent);
         }
         let conn = Connection::open(path)?;
+        conn.busy_timeout(Duration::from_secs(5))?;
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
              PRAGMA foreign_keys = ON;",
@@ -22,6 +24,11 @@ impl Database {
         let db = Self { conn };
         db.migrate()?;
         Ok(db)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn conn(&self) -> &Connection {
+        &self.conn
     }
 
     fn migrate(&self) -> Result<()> {
@@ -102,6 +109,7 @@ impl Database {
             );
             ",
         )?;
+        crate::studio::store::migrate(&self.conn)?;
         Ok(())
     }
 

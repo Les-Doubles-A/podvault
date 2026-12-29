@@ -21,6 +21,12 @@ rfd = "0.15"
 directories = "5.0"
 sha2 = "0.10"
 ureq = "2.12"
+encoding_rs = "0.8"
+url = "2"
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2"] }
+quick-xml = { version = "0.43", default-features = false }
+pdf-extract = "0.12"
+scraper = { version = "0.29", default-features = false }
 
 [build-dependencies]
 winres = "0.1"

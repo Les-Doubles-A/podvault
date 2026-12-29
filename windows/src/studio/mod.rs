@@ -1,0 +1,7 @@
+// À retirer à l'étape interface, lorsque le module Studio sera utilisé par l'UI.
+#![allow(dead_code)]
+
+pub mod jobs;
+pub mod model;
+pub mod sources;
+pub mod store;

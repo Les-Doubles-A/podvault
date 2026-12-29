@@ -9,6 +9,7 @@ mod model;
 mod rules;
 mod scanner;
 mod stretch;
+mod studio;
 mod theme;
 mod ui;
 
