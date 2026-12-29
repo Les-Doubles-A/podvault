@@ -21,6 +21,7 @@ rfd = "0.15"
 directories = "5.0"
 sha2 = "0.10"
 ureq = "2.12"
+ebur128 = "0.1"
 
 [build-dependencies]
 winres = "0.1"
