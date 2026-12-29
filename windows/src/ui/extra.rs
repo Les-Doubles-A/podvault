@@ -2,7 +2,9 @@ use crate::dictionary::DictionaryLookupResult;
 use crate::model::{
     Bookmark, Episode, ListeningDay, PlaybackState, Podcast, Preferences, ScanProgress, ThemeMode,
 };
+use crate::studio::service::VoiceEngineState;
 use crate::theme::Palette;
+use crate::ui::studio::render_studio_audio_and_voice_card;
 use crate::ui::widgets::{
     accent_button, card_frame, format_duration_ms, format_human_duration_ms, pill_badge,
 };
@@ -439,6 +441,7 @@ pub fn render_settings(
     p: Palette,
     prefs: &Preferences,
     scan: &ScanProgress,
+    voice_state: &VoiceEngineState,
     actions: &mut Vec<AppAction>,
 ) {
     ui.heading(RichText::new("Paramètres").size(26.0).strong());
@@ -574,6 +577,17 @@ pub fn render_settings(
                 actions.push(AppAction::SetAmbientMode(ambient));
             }
         });
+
+        ui.add_space(10.0);
+
+        // Studio — Audio et moteur de voix
+        let studio_outcome = render_studio_audio_and_voice_card(ui, p, prefs, voice_state);
+        if let Some((voice, sfx, music)) = studio_outcome.new_volumes {
+            actions.push(AppAction::SetStudioVolumes { voice, sfx, music });
+        }
+        if studio_outcome.install_voice {
+            actions.push(AppAction::InstallVoiceEngine);
+        }
 
         ui.add_space(10.0);
 

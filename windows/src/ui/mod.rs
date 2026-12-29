@@ -2,6 +2,7 @@ pub mod extra;
 pub mod home;
 pub mod library;
 pub mod player;
+pub mod studio;
 pub mod widgets;
 
 use crate::model::{EpisodeFilter, EpisodeSort, SleepTimerMode, ThemeMode};
@@ -11,6 +12,7 @@ pub enum Screen {
     Home,
     Library,
     PodcastDetail(i64),
+    Studio,
     Player,
     Bookmarks,
     Search,
@@ -63,4 +65,10 @@ pub enum AppAction {
     SetEpisodeFilter(EpisodeFilter),
     SetEpisodeSort(EpisodeSort),
     LookupWord(String),
+    SetStudioVolumes {
+        voice: f32,
+        sfx: f32,
+        music: f32,
+    },
+    InstallVoiceEngine,
 }
