@@ -581,7 +581,7 @@ fn install_voice_engine_with_uv(
 
     // Étape 5 : téléchargement des modèles de base (VoiceDesign + 0.6B-Base, reprise possible)
     progress(InstallProgress {
-        step: "Téléchargement des modèles vocaux (VoiceDesign + Standard 0.6B, ~9 Go)".to_string(),
+        step: "Téléchargement des modèles vocaux (VoiceDesign + Standard 0.6B, ~6 Go)".to_string(),
         done: 4,
         total: 5,
     });
