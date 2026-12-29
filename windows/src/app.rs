@@ -8,7 +8,11 @@ use crate::model::{
 };
 use crate::rules::PlaybackRules;
 use crate::scanner;
+use crate::studio::service::{SourceInput, StudioService, VoiceEngineState};
 use crate::theme::{apply_theme, Palette};
+use crate::ui::studio::{
+    self, editor::ScriptEditorState, DeleteProjectModal, StudioAction, StudioUiState, StudioView,
+};
 use crate::ui::widgets::{accent_button, format_duration_ms, CoverCache};
 use crate::ui::{extra, home, library, player, AppAction, Screen};
 use chrono::{Local, Utc};
@@ -54,6 +58,11 @@ pub struct PodVaultApp {
     prefs: Preferences,
     audio: Option<AudioEngine>,
 
+    studio: Option<StudioService>,
+    studio_init_error: Option<String>,
+    studio_ui: StudioUiState,
+    studio_was_busy: bool,
+
     podcasts: Vec<Podcast>,
     episodes: Vec<Episode>,
     states: HashMap<i64, PlaybackState>,
@@ -96,9 +105,7 @@ pub struct PodVaultApp {
 
 impl PodVaultApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let data_dir = directories::ProjectDirs::from("com", "podvault", "PodVault")
-            .map(|d| d.data_local_dir().to_path_buf())
-            .unwrap_or_else(|| PathBuf::from("podvault_data"));
+        let data_dir = crate::resolve_data_dir();
         let _ = std::fs::create_dir_all(&data_dir);
 
         let db_path = data_dir.join("podvault.db");
@@ -115,6 +122,19 @@ impl PodVaultApp {
         let db = Database::open(&db_path).expect("Impossible d'ouvrir la base SQLite PodVault");
         let audio = AudioEngine::new().ok();
 
+        // Un échec du Studio au démarrage ne doit jamais empêcher PodVault de s'ouvrir.
+        let (studio, studio_init_error) = match StudioService::new_placeholder(db_path.clone()) {
+            Ok(svc) => (Some(svc), None),
+            Err(err) => (None, Some(err)),
+        };
+
+        let mut studio_ui = StudioUiState::default();
+        if let Some(svc) = &studio {
+            if let Ok(snap) = svc.snapshot() {
+                studio_ui.snapshot = snap;
+            }
+        }
+
         let mut app = Self {
             db_path,
             covers_dir,
@@ -122,6 +142,10 @@ impl PodVaultApp {
             db,
             prefs,
             audio,
+            studio,
+            studio_init_error,
+            studio_ui,
+            studio_was_busy: false,
             podcasts: Vec::new(),
             episodes: Vec::new(),
             states: HashMap::new(),
@@ -175,6 +199,27 @@ impl PodVaultApp {
             .collect();
         self.bookmarks = self.db.get_all_bookmarks().unwrap_or_default();
         self.listening_days = self.db.get_all_listening_days().unwrap_or_default();
+    }
+
+    fn refresh_studio_snapshot(&mut self) {
+        if let Some(svc) = &self.studio {
+            match svc.snapshot() {
+                Ok(snap) => {
+                    self.studio_ui.snapshot = snap;
+                    self.studio_ui.last_refresh = Instant::now();
+                }
+                Err(err) => self.show_toast(err, true),
+            }
+        }
+    }
+
+    fn studio_is_busy(&self) -> bool {
+        let jobs_busy = self
+            .studio
+            .as_ref()
+            .map(|s| s.has_running_or_queued_jobs())
+            .unwrap_or(false);
+        jobs_busy || self.studio_ui.has_async_operations()
     }
 
     fn save_prefs(&self) {
@@ -435,6 +480,91 @@ impl PodVaultApp {
             }
         }
 
+        // Studio : résultats d'imports de sources en fil de fond (non bloquant)
+        let mut need_studio_refresh = false;
+        let mut source_toasts: Vec<(String, bool)> = Vec::new();
+        let mut remaining_rxs = Vec::new();
+        for (target_project, rx) in std::mem::take(&mut self.studio_ui.pending_source_rxs) {
+            match rx.try_recv() {
+                Ok(Ok(source)) => {
+                    let title = source.title.clone();
+                    if target_project.is_none() {
+                        self.studio_ui.form.staged_sources.push(source);
+                    } else {
+                        need_studio_refresh = true;
+                    }
+                    source_toasts.push((format!("Source ajoutée : « {title} »."), false));
+                }
+                Ok(Err(err)) => {
+                    source_toasts.push((err, true));
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    remaining_rxs.push((target_project, rx));
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    source_toasts.push(("L'import de la source a été interrompu.".to_string(), true));
+                }
+            }
+        }
+        self.studio_ui.pending_source_rxs = remaining_rxs;
+        for (msg, is_err) in source_toasts {
+            self.show_toast(msg, is_err);
+        }
+
+        // Studio : résultat d'une suppression de projet en fil de fond
+        if let Some((del_id, rx)) = self.studio_ui.pending_delete.take() {
+            match rx.try_recv() {
+                Ok(Ok(_)) => {
+                    need_studio_refresh = true;
+                    if self.studio_ui.view == StudioView::Detail(del_id)
+                        || self.studio_ui.form.editing_project_id == Some(del_id)
+                        || self
+                            .studio_ui
+                            .editor
+                            .as_ref()
+                            .map(|e| e.project_id == del_id)
+                            .unwrap_or(false)
+                    {
+                        self.studio_ui.view = StudioView::List;
+                        self.studio_ui.editor = None;
+                    }
+                    self.show_toast(
+                        "Projet Studio supprimé (vos fichiers audio sont conservés).",
+                        false,
+                    );
+                }
+                Ok(Err(err)) => {
+                    self.show_toast(err, true);
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    self.studio_ui.pending_delete = Some((del_id, rx));
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.show_toast("La suppression du projet a été interrompue.", true);
+                }
+            }
+        }
+
+        // Studio : rafraîchissement au plus 2 fois/seconde uniquement si une tâche tourne
+        let jobs_busy = self
+            .studio
+            .as_ref()
+            .map(|s| s.has_running_or_queued_jobs())
+            .unwrap_or(false);
+        if jobs_busy {
+            self.studio_was_busy = true;
+            if self.studio_ui.last_refresh.elapsed() >= Duration::from_millis(500) {
+                need_studio_refresh = true;
+            }
+        } else if self.studio_was_busy {
+            self.studio_was_busy = false;
+            need_studio_refresh = true;
+            self.reload_data();
+        }
+        if need_studio_refresh {
+            self.refresh_studio_snapshot();
+        }
+
         let is_playing = self.audio.as_ref().map(|a| a.is_playing()).unwrap_or(false);
         let is_finished = self.audio.as_ref().map(|a| a.is_finished()).unwrap_or(false);
 
@@ -506,7 +636,12 @@ impl PodVaultApp {
     fn handle_actions(&mut self, ctx: &egui::Context, actions: Vec<AppAction>) {
         for action in actions {
             match action {
-                AppAction::Navigate(s) => self.screen = s,
+                AppAction::Navigate(s) => {
+                    if s == Screen::Studio && self.screen != Screen::Studio {
+                        self.refresh_studio_snapshot();
+                    }
+                    self.screen = s;
+                }
                 AppAction::PlayEpisode {
                     episode_id,
                     position_ms,
@@ -755,6 +890,330 @@ impl PodVaultApp {
                         let _ = tx.send(dictionary::lookup_word(&word));
                     });
                 }
+                AppAction::SetStudioVolumes { voice, sfx, music } => {
+                    self.prefs.studio_voice_volume = voice.clamp(0.0, 2.0);
+                    self.prefs.studio_sfx_volume = sfx.clamp(0.0, 2.0);
+                    self.prefs.studio_music_volume = music.clamp(0.0, 2.0);
+                    self.save_prefs();
+                }
+                AppAction::InstallVoiceEngine => {
+                    if let Some(svc) = &self.studio {
+                        match svc.start_voice_engine_install() {
+                            Ok(()) => {
+                                self.show_toast("Installation du moteur de voix démarrée.", false);
+                            }
+                            Err(err) => self.show_toast(err, true),
+                        }
+                    } else {
+                        self.show_toast("Le service Studio est indisponible.", true);
+                    }
+                }
+            }
+        }
+    }
+
+    fn handle_studio_actions(&mut self, actions: Vec<StudioAction>, app_actions: &mut Vec<AppAction>) {
+        for action in actions {
+            match action {
+                StudioAction::OpenList => {
+                    self.studio_ui.view = StudioView::List;
+                    self.refresh_studio_snapshot();
+                }
+                StudioAction::OpenNewProject => {
+                    self.studio_ui.form = studio::form_new_project();
+                    self.studio_ui.view = StudioView::CreateOrEdit;
+                }
+                StudioAction::OpenEditProject(pid) => {
+                    if let Some(proj) = self
+                        .studio_ui
+                        .snapshot
+                        .projects
+                        .iter()
+                        .find(|p| p.id == pid)
+                        .cloned()
+                    {
+                        self.studio_ui.form = studio::form_from_project(&proj);
+                        self.studio_ui.view = StudioView::CreateOrEdit;
+                    }
+                }
+                StudioAction::OpenProject(pid) => {
+                    self.studio_ui.view = StudioView::Detail(pid);
+                    self.refresh_studio_snapshot();
+                }
+                StudioAction::OpenAudioSettings => {
+                    self.studio_ui.view = StudioView::AudioSettings;
+                }
+                StudioAction::OpenScriptEditor {
+                    project_id,
+                    episode_id,
+                } => {
+                    let already_open = self
+                        .studio_ui
+                        .editor
+                        .as_ref()
+                        .map(|e| e.episode_id == episode_id && e.project_id == project_id)
+                        .unwrap_or(false);
+                    if !already_open {
+                        let default_speaker = self
+                            .studio_ui
+                            .snapshot
+                            .projects
+                            .iter()
+                            .find(|p| p.id == project_id)
+                            .and_then(|p| p.settings.participants.first())
+                            .map(|part| part.id.clone())
+                            .unwrap_or_else(|| "animateur".to_string());
+                        if let Some(ep) = self
+                            .studio_ui
+                            .snapshot
+                            .episodes_by_project
+                            .get(&project_id)
+                            .and_then(|list| list.iter().find(|e| e.id == episode_id))
+                        {
+                            self.studio_ui.editor = Some(ScriptEditorState::from_episode(
+                                project_id,
+                                ep,
+                                &default_speaker,
+                            ));
+                        }
+                    }
+                    self.studio_ui.view = StudioView::ScriptEditor;
+                }
+                StudioAction::SubmitProjectForm => {
+                    if self.studio.is_none() {
+                        self.show_toast("Le service Studio est indisponible.", true);
+                        continue;
+                    }
+                    let title = self.studio_ui.form.title.clone();
+                    let description = self.studio_ui.form.description.clone();
+                    let settings = self.studio_ui.form.settings.clone();
+
+                    if let Some(pid) = self.studio_ui.form.editing_project_id {
+                        let res = self
+                            .studio
+                            .as_ref()
+                            .unwrap()
+                            .update_project(pid, title, description, settings);
+                        match res {
+                            Ok(_) => {
+                                self.refresh_studio_snapshot();
+                                self.studio_ui.view = StudioView::Detail(pid);
+                                self.show_toast("Réglages du projet enregistrés.", false);
+                            }
+                            Err(err) => {
+                                self.studio_ui.form.validation_error = Some(err);
+                            }
+                        }
+                    } else {
+                        let res = self
+                            .studio
+                            .as_ref()
+                            .unwrap()
+                            .create_project(title, description, settings);
+                        match res {
+                            Ok(project) => {
+                                let staged = std::mem::take(&mut self.studio_ui.form.staged_sources);
+                                let mut source_errs = Vec::new();
+                                if let Some(svc) = &self.studio {
+                                    for src in staged {
+                                        if let Err(err) = svc.insert_prepared_source(project.id, src) {
+                                            source_errs.push(err);
+                                        }
+                                    }
+                                }
+                                self.refresh_studio_snapshot();
+                                self.studio_ui.view = StudioView::Detail(project.id);
+                                if let Some(first_err) = source_errs.into_iter().next() {
+                                    self.show_toast(first_err, true);
+                                } else {
+                                    self.show_toast("Nouveau projet Studio créé.", false);
+                                }
+                            }
+                            Err(err) => {
+                                self.studio_ui.form.validation_error = Some(err);
+                            }
+                        }
+                    }
+                }
+                StudioAction::PickSourceFiles(project_id) => {
+                    if let Some(paths) = rfd::FileDialog::new()
+                        .set_title("Choisir des sources (TXT, MD, PDF, DOCX)")
+                        .add_filter("Documents pris en charge", &["txt", "md", "markdown", "pdf", "docx"])
+                        .pick_files()
+                    {
+                        for path in paths {
+                            let rx = match (project_id, &self.studio) {
+                                (Some(pid), Some(svc)) => {
+                                    svc.add_source_async(pid, SourceInput::File(path))
+                                }
+                                (None, _) => StudioService::extract_source_async(SourceInput::File(path)),
+                                _ => continue,
+                            };
+                            self.studio_ui.pending_source_rxs.push((project_id, rx));
+                        }
+                    }
+                }
+                StudioAction::AddSource { project_id, input } => {
+                    let rx = match (project_id, &self.studio) {
+                        (Some(pid), Some(svc)) => svc.add_source_async(pid, input),
+                        (None, _) => StudioService::extract_source_async(input),
+                        _ => {
+                            self.show_toast("Le service Studio est indisponible.", true);
+                            continue;
+                        }
+                    };
+                    self.studio_ui.pending_source_rxs.push((project_id, rx));
+                }
+                StudioAction::DeleteSource(source_id) => {
+                    if let Some(svc) = &self.studio {
+                        match svc.delete_source(source_id) {
+                            Ok(()) => {
+                                self.refresh_studio_snapshot();
+                                self.show_toast("Source retirée.", false);
+                            }
+                            Err(err) => self.show_toast(err, true),
+                        }
+                    }
+                }
+                StudioAction::RequestDeleteProject {
+                    project_id,
+                    title,
+                    has_active_job,
+                } => {
+                    self.studio_ui.delete_modal = Some(DeleteProjectModal {
+                        project_id,
+                        title,
+                        has_active_job,
+                    });
+                }
+                StudioAction::ConfirmDeleteProject(project_id) => {
+                    if let Some(svc) = &self.studio {
+                        let rx = svc.cancel_and_delete_project_async(project_id);
+                        self.studio_ui.pending_delete = Some((project_id, rx));
+                    }
+                }
+                StudioAction::StartGenerateScript {
+                    project_id,
+                    episode_id,
+                } => {
+                    if let Some(svc) = &self.studio {
+                        match svc.start_generate_script(project_id, episode_id) {
+                            Ok(_) => {
+                                self.refresh_studio_snapshot();
+                                self.show_toast("Écriture du script lancée.", false);
+                            }
+                            Err(err) => self.show_toast(err, true),
+                        }
+                    }
+                }
+                StudioAction::StartSynthesizeAudio {
+                    project_id,
+                    episode_id,
+                } => {
+                    if let Some(svc) = &self.studio {
+                        match svc.start_synthesize_audio(project_id, episode_id) {
+                            Ok(_) => {
+                                self.refresh_studio_snapshot();
+                                self.show_toast("Production audio lancée.", false);
+                            }
+                            Err(err) => self.show_toast(err, true),
+                        }
+                    }
+                }
+                StudioAction::StartFullPipeline {
+                    project_id,
+                    episode_id,
+                } => {
+                    if let Some(svc) = &self.studio {
+                        match svc.start_full_pipeline(project_id, episode_id) {
+                            Ok(_) => {
+                                self.refresh_studio_snapshot();
+                                self.show_toast("Production complète lancée.", false);
+                            }
+                            Err(err) => self.show_toast(err, true),
+                        }
+                    }
+                }
+                StudioAction::RegenerateLine {
+                    project_id,
+                    episode_id,
+                    chapter_idx,
+                    cue_idx,
+                } => {
+                    if let Some(svc) = &self.studio {
+                        match svc.regenerate_line(project_id, episode_id, chapter_idx, cue_idx) {
+                            Ok(_) => {
+                                self.refresh_studio_snapshot();
+                                self.show_toast("Régénération de la réplique lancée.", false);
+                            }
+                            Err(err) => self.show_toast(err, true),
+                        }
+                    }
+                }
+                StudioAction::PauseJob(job_id) => {
+                    if let Some(svc) = &self.studio {
+                        match svc.pause_job(job_id) {
+                            Ok(_) => self.refresh_studio_snapshot(),
+                            Err(err) => self.show_toast(err, true),
+                        }
+                    }
+                }
+                StudioAction::ResumeJob(job_id) => {
+                    if let Some(svc) = &self.studio {
+                        match svc.resume_job(job_id) {
+                            Ok(_) => self.refresh_studio_snapshot(),
+                            Err(err) => self.show_toast(err, true),
+                        }
+                    }
+                }
+                StudioAction::CancelJob(job_id) => {
+                    if let Some(svc) = &self.studio {
+                        match svc.cancel_job(job_id) {
+                            Ok(_) => self.refresh_studio_snapshot(),
+                            Err(err) => self.show_toast(err, true),
+                        }
+                    }
+                }
+                StudioAction::RetryJob(job_id) => {
+                    if let Some(svc) = &self.studio {
+                        match svc.retry_job(job_id) {
+                            Ok(_) => {
+                                self.refresh_studio_snapshot();
+                                self.show_toast("Tâche relancée depuis son point de reprise.", false);
+                            }
+                            Err(err) => self.show_toast(err, true),
+                        }
+                    }
+                }
+                StudioAction::SaveScript { episode_id, script } => {
+                    if let Some(svc) = &self.studio {
+                        match svc.save_episode_script(episode_id, &script) {
+                            Ok(_) => {
+                                if let Some(ed) = self.studio_ui.editor.as_mut() {
+                                    if ed.episode_id == episode_id {
+                                        ed.mark_saved();
+                                    }
+                                }
+                                self.refresh_studio_snapshot();
+                                self.show_toast("Script enregistré.", false);
+                            }
+                            Err(err) => self.show_toast(err, true),
+                        }
+                    }
+                }
+                StudioAction::PlayLibraryEpisode(lib_episode_id) => {
+                    app_actions.push(AppAction::PlayEpisode {
+                        episode_id: lib_episode_id,
+                        position_ms: None,
+                    });
+                    app_actions.push(AppAction::Navigate(Screen::Player));
+                }
+                StudioAction::SetStudioVolumes { voice, sfx, music } => {
+                    app_actions.push(AppAction::SetStudioVolumes { voice, sfx, music });
+                }
+                StudioAction::InstallVoiceEngine => {
+                    app_actions.push(AppAction::InstallVoiceEngine);
+                }
             }
         }
     }
@@ -959,6 +1418,9 @@ impl eframe::App for PodVaultApp {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.persist_current_playback(0);
         self.save_prefs();
+        if let Some(studio) = &self.studio {
+            studio.shutdown_with_timeout(Duration::from_millis(800));
+        }
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -971,6 +1433,7 @@ impl eframe::App for PodVaultApp {
         self.covers.begin_frame();
         let p = Palette::for_mode(self.prefs.theme);
         let mut actions: Vec<AppAction> = Vec::new();
+        let mut studio_actions: Vec<StudioAction> = Vec::new();
 
         // Raccourcis clavier globaux (hors saisie texte)
         if !ctx.wants_keyboard_input() {
@@ -1009,6 +1472,8 @@ impl eframe::App for PodVaultApp {
             || (self.dict_show_suggestions && self.dict_query.trim() != self.dict_last_suggested_query)
         {
             ctx.request_repaint_after(Duration::from_millis(120));
+        } else if self.studio_is_busy() {
+            ctx.request_repaint_after(Duration::from_millis(500));
         }
 
         // Barre latérale de navigation
@@ -1037,9 +1502,10 @@ impl eframe::App for PodVaultApp {
                 );
                 ui.add_space(16.0);
 
-                let nav_items: [(&str, Screen); 9] = [
+                let nav_items: [(&str, Screen); 10] = [
                     ("🏠  Accueil", Screen::Home),
                     ("📚  Bibliothèque", Screen::Library),
+                    ("🎙  Studio", Screen::Studio),
                     ("▶  Lecteur", Screen::Player),
                     ("☰  File d'attente", Screen::Queue),
                     ("🔖  Points mémoire", Screen::Bookmarks),
@@ -1070,15 +1536,15 @@ impl eframe::App for PodVaultApp {
                     } else {
                         p.on_surface
                     };
-                    let btn = egui::Button::new(RichText::new(btn_text).color(txt_color).size(14.0))
+                    let btn = egui::Button::new(RichText::new(btn_text).color(txt_color).size(13.5))
                         .fill(fill)
                         .stroke(Stroke::NONE)
                         .corner_radius(CornerRadius::same(8))
-                        .min_size(egui::vec2(ui.available_width(), 34.0));
+                        .min_size(egui::vec2(ui.available_width(), 31.0));
                     if ui.add(btn).clicked() {
                         actions.push(AppAction::Navigate(target));
                     }
-                    ui.add_space(3.0);
+                    ui.add_space(2.0);
                 }
 
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
@@ -1152,6 +1618,11 @@ impl eframe::App for PodVaultApp {
                 }
 
                 let current_podcast_id = self.current_episode().map(|e| e.podcast_id);
+                let voice_state = self
+                    .studio
+                    .as_ref()
+                    .map(|s| s.voice_engine_state())
+                    .unwrap_or(VoiceEngineState::NotInstalled);
                 match self.screen.clone() {
                     Screen::Home => home::render_home(
                         ui,
@@ -1202,6 +1673,16 @@ impl eframe::App for PodVaultApp {
                         &self.podcasts,
                         &self.episodes,
                         &mut actions,
+                    ),
+                    Screen::Studio => studio::render_studio_screen(
+                        ui,
+                        p,
+                        &mut self.studio_ui,
+                        self.studio_init_error.as_deref(),
+                        &voice_state,
+                        &self.prefs,
+                        &self.episodes,
+                        &mut studio_actions,
                     ),
                     Screen::Player => {
                         let ep = self.current_episode().cloned();
@@ -1295,12 +1776,15 @@ impl eframe::App for PodVaultApp {
                         p,
                         &self.prefs,
                         &scan_snapshot,
+                        &voice_state,
                         &mut actions,
                     ),
                 }
             });
 
         self.render_modals(ctx, p);
+        studio::render_studio_modals(ctx, p, &mut self.studio_ui, &mut studio_actions);
+        self.handle_studio_actions(studio_actions, &mut actions);
         self.handle_actions(ctx, actions);
     }
 }

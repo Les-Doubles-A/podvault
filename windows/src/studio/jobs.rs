@@ -30,6 +30,12 @@ pub trait JobExecutor: Send + Sync + 'static {
     fn execute(&self, job: &Job, ctx: &JobContext<'_>) -> Result<(), JobAbort>;
 }
 
+impl JobExecutor for Box<dyn JobExecutor> {
+    fn execute(&self, job: &Job, ctx: &JobContext<'_>) -> Result<(), JobAbort> {
+        (**self).execute(job, ctx)
+    }
+}
+
 /// Contexte passé à l'exécuteur pendant l'exécution d'une tâche (sans aucun verrou tenu).
 pub struct JobContext<'a> {
     job_id: i64,
@@ -97,7 +103,7 @@ struct QueueShared {
 pub struct JobQueue {
     shared: Arc<QueueShared>,
     control_store: Mutex<StudioStore>,
-    worker: Option<JoinHandle<()>>,
+    worker: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl JobQueue {
@@ -128,7 +134,7 @@ impl JobQueue {
         Ok(Self {
             shared,
             control_store: Mutex::new(control_store),
-            worker: Some(worker),
+            worker: Mutex::new(Some(worker)),
         })
     }
 
@@ -268,6 +274,51 @@ impl JobQueue {
         Ok(changed)
     }
 
+    /// Relance une tâche en échec (`Failed` -> `Queued` atomique) en conservant son checkpoint
+    /// et en effaçant le message d'erreur précédent.
+    pub fn retry(&self, job_id: i64) -> Result<bool, String> {
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .map_err(|_| "État interne de la file indisponible.".to_string())?;
+        if state.shutdown {
+            return Err("La file de tâches Studio est arrêtée.".to_string());
+        }
+
+        if state.active.as_ref().map(|a| a.job_id) == Some(job_id)
+            || state.pending.contains(&job_id)
+        {
+            return Ok(false);
+        }
+
+        let now = Utc::now().timestamp_millis();
+        let store = self
+            .control_store
+            .lock()
+            .map_err(|_| "Accès base Studio indisponible.".to_string())?;
+        let changed = store
+            .transition_job_status(job_id, &[JobStatus::Failed], JobStatus::Queued, None, now)
+            .map_err(|e| format!("Impossible de relancer la tâche Studio : {e}"))?;
+        drop(store);
+
+        if changed {
+            state.pending.push_back(job_id);
+            state.generation = state.generation.wrapping_add(1);
+            self.shared.cv.notify_all();
+        }
+        Ok(changed)
+    }
+
+    /// Indique sans accès SQLite si une tâche est en cours d'exécution ou en file d'attente.
+    pub fn is_busy(&self) -> bool {
+        self.shared
+            .state
+            .lock()
+            .map(|state| state.active.is_some() || !state.pending.is_empty())
+            .unwrap_or(false)
+    }
+
     /// Demande l'annulation coopérative d'une tâche active, ou annule immédiatement
     /// une tâche en file d'attente ou en pause.
     pub fn cancel(&self, job_id: i64) -> Result<bool, String> {
@@ -376,7 +427,7 @@ impl JobQueue {
     }
 
     /// Demande l'arrêt propre du fil dédié (en demandant une pause à la tâche active si besoin).
-    pub fn shutdown(&mut self) {
+    pub fn shutdown(&self) {
         if let Ok(mut state) = self.shared.state.lock() {
             state.shutdown = true;
             if let Some(active) = &state.active {
@@ -384,9 +435,52 @@ impl JobQueue {
             }
             self.shared.cv.notify_all();
         }
-        if let Some(handle) = self.worker.take() {
-            let _ = handle.join();
+        if let Ok(mut slot) = self.worker.lock() {
+            if let Some(handle) = slot.take() {
+                let _ = handle.join();
+            }
         }
+    }
+
+    /// Demande la mise en pause propre et attend au plus `timeout` que la tâche active s'arrête,
+    /// sans bloquer longtemps l'interface à la fermeture de l'application.
+    pub fn shutdown_with_timeout(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        let stopped_in_time = if let Ok(mut state) = self.shared.state.lock() {
+            state.shutdown = true;
+            if let Some(active) = &state.active {
+                request_stop(&active.stop, StopRequest::Pause);
+            }
+            self.shared.cv.notify_all();
+            let mut stopped = state.active.is_none();
+            while !stopped {
+                let now = Instant::now();
+                if now >= deadline {
+                    break;
+                }
+                let Ok((guard, _)) = self
+                    .shared
+                    .cv
+                    .wait_timeout(state, deadline.saturating_duration_since(now))
+                else {
+                    break;
+                };
+                state = guard;
+                stopped = state.active.is_none();
+            }
+            stopped
+        } else {
+            false
+        };
+
+        if let Ok(mut slot) = self.worker.lock() {
+            if let Some(handle) = slot.take() {
+                if stopped_in_time {
+                    let _ = handle.join();
+                }
+            }
+        }
+        stopped_in_time
     }
 }
 
@@ -913,6 +1007,62 @@ mod tests {
                 job.status
             );
         }
+
+        drop(queue);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn retries_failed_job_atomically_from_saved_checkpoint() {
+        let (dir, db_path, project_id) = setup_db("retry_failed");
+        let attempts = Arc::new(AtomicU8::new(0));
+        let attempts_worker = Arc::clone(&attempts);
+
+        let queue = JobQueue::new(
+            db_path,
+            fn_executor(move |job, ctx| {
+                let n = attempts_worker.fetch_add(1, Ordering::AcqRel);
+                if n == 0 {
+                    ctx.report_progress("synthèse", 2, 4)
+                        .map_err(JobAbort::Failed)?;
+                    ctx.save_checkpoint(r#"{"segment":2}"#)
+                        .map_err(JobAbort::Failed)?;
+                    return Err(JobAbort::Failed("Erreur réseau temporaire.".to_string()));
+                }
+                assert_eq!(job.checkpoint_json.as_deref(), Some(r#"{"segment":2}"#));
+                assert_eq!(job.error, None);
+                ctx.report_progress("synthèse", 4, 4)
+                    .map_err(JobAbort::Failed)?;
+                ctx.clear_checkpoint().map_err(JobAbort::Failed)?;
+                Ok(())
+            }),
+        )
+        .unwrap();
+
+        let id = queue
+            .enqueue(&new_job(project_id, JobKind::SynthesizeAudio))
+            .unwrap();
+        let failed = queue
+            .wait_for_job(id, Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
+        assert_eq!(failed.status, JobStatus::Failed);
+        assert_eq!(failed.error.as_deref(), Some("Erreur réseau temporaire."));
+        assert_eq!(failed.checkpoint_json.as_deref(), Some(r#"{"segment":2}"#));
+
+        // Relance atomique Failed -> Queued en gardant le checkpoint
+        assert!(queue.retry(id).unwrap());
+        let done = queue
+            .wait_for_job(id, Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
+        assert_eq!(done.status, JobStatus::Done);
+        assert_eq!(done.progress_done, 4);
+        assert_eq!(done.error, None);
+        assert_eq!(done.checkpoint_json, None);
+
+        // Relancer une tâche terminée renvoie false sans la modifier
+        assert!(!queue.retry(id).unwrap());
 
         drop(queue);
         let _ = std::fs::remove_dir_all(&dir);

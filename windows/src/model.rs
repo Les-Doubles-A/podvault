@@ -111,6 +111,10 @@ pub enum ThemeMode {
     Light,
 }
 
+fn default_studio_volume() -> f32 {
+    1.0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Preferences {
     pub watched_folders: Vec<String>,
@@ -122,6 +126,12 @@ pub struct Preferences {
     pub ambient_mode: bool,
     pub theme: ThemeMode,
     pub volume: f32,
+    #[serde(default = "default_studio_volume")]
+    pub studio_voice_volume: f32,
+    #[serde(default = "default_studio_volume")]
+    pub studio_sfx_volume: f32,
+    #[serde(default = "default_studio_volume")]
+    pub studio_music_volume: f32,
 }
 
 impl Default for Preferences {
@@ -136,6 +146,9 @@ impl Default for Preferences {
             ambient_mode: false,
             theme: ThemeMode::Dark,
             volume: 1.0,
+            studio_voice_volume: 1.0,
+            studio_sfx_volume: 1.0,
+            studio_music_volume: 1.0,
         }
     }
 }
@@ -246,4 +259,54 @@ pub struct ImportSummary {
     pub episodes: usize,
     pub bookmarks: usize,
     pub playback_states: usize,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_preferences_json_defaults_studio_volumes_to_100_percent() {
+        let legacy_json = r#"{
+            "watched_folders": ["C:/Podcasts"],
+            "default_speed": 1.25,
+            "podcast_speeds": { "42": 1.5 },
+            "rewind_seconds": 10,
+            "forward_seconds": 30,
+            "smart_rewind": false,
+            "ambient_mode": true,
+            "theme": "Light",
+            "volume": 0.8
+        }"#;
+
+        let prefs: Preferences = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(prefs.watched_folders, vec!["C:/Podcasts"]);
+        assert!((prefs.default_speed - 1.25).abs() < 1e-6);
+        assert_eq!(prefs.podcast_speeds.get(&42).copied(), Some(1.5));
+        assert_eq!(prefs.rewind_seconds, 10);
+        assert_eq!(prefs.forward_seconds, 30);
+        assert!(!prefs.smart_rewind);
+        assert!(prefs.ambient_mode);
+        assert_eq!(prefs.theme, ThemeMode::Light);
+        assert!((prefs.volume - 0.8).abs() < 1e-6);
+
+        // Nouveaux champs Studio initialisés à 100 % (1.0)
+        assert!((prefs.studio_voice_volume - 1.0).abs() < 1e-6);
+        assert!((prefs.studio_sfx_volume - 1.0).abs() < 1e-6);
+        assert!((prefs.studio_music_volume - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn studio_volumes_roundtrip_in_preferences_json() {
+        let mut prefs = Preferences::default();
+        prefs.studio_voice_volume = 1.4;
+        prefs.studio_sfx_volume = 0.6;
+        prefs.studio_music_volume = 0.25;
+
+        let json = serde_json::to_string(&prefs).unwrap();
+        let decoded: Preferences = serde_json::from_str(&json).unwrap();
+        assert!((decoded.studio_voice_volume - 1.4).abs() < 1e-6);
+        assert!((decoded.studio_sfx_volume - 0.6).abs() < 1e-6);
+        assert!((decoded.studio_music_volume - 0.25).abs() < 1e-6);
+    }
 }
