@@ -1,10 +1,13 @@
-// À retirer à l'étape interface, lorsque le module Studio sera utilisé par l'UI.
+// Conservé tant que l'exécuteur et l'interface ne consomment pas toute l'API de Studio.
 #![allow(dead_code)]
 
 pub mod agy;
 pub mod jobs;
+pub mod mix;
 pub mod model;
 pub mod script;
+pub mod sounds;
 pub mod sources;
 pub mod store;
+pub mod voice;
 pub mod writer;
