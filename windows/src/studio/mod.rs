@@ -3,5 +3,6 @@
 
 pub mod jobs;
 pub mod model;
+pub mod script;
 pub mod sources;
 pub mod store;

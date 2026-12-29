@@ -1,0 +1,218 @@
+{
+ "cues": [
+  {
+   "fade_s": 2.5,
+   "sound": "sea_waves",
+   "type": "ambience_start",
+   "volume": 0.2
+  },
+  {
+   "fade_s": 3,
+   "sound": "wind",
+   "type": "ambience_start",
+   "volume": 0.15
+  },
+  {
+   "seconds": 1.2,
+   "type": "silence"
+  },
+  {
+   "pan": -0.1,
+   "speaker": "narratrice",
+   "text": "Il est minuit passé quand l'eau monte au-dessus des marches de granit. Dehors, le vent ne souffle plus en rafales. Il appuie d'un bloc contre la tour.",
+   "tone": "sobre, proche du micro",
+   "type": "line"
+  },
+  {
+   "pan": 0.2,
+   "speaker": "gardien",
+   "text": "On entend d'abord la porte. Même fermée, même verrouillée. Elle tire un peu sur le cadre en fer. Comme si quelqu'un posait une épaule dessus et poussait sans forcer.",
+   "tone": "calme, un peu las, sourire contenu",
+   "type": "line"
+  },
+  {
+   "pan": 0.25,
+   "sound": "door_creak",
+   "type": "sfx",
+   "volume": 0.35
+  },
+  {
+   "seconds": 1,
+   "type": "silence"
+  },
+  {
+   "pan": -0.1,
+   "speaker": "narratrice",
+   "text": "Bernard a gardé des phares en mer pendant presque trente ans. Des tours posées loin de la côte, sur des cailloux qu'on ne rejoint pas quand ça lève.",
+   "tone": "attentive, douce",
+   "type": "line"
+  },
+  {
+   "fade_s": 1.5,
+   "sound": "clock_tick",
+   "type": "ambience_start",
+   "volume": 0.1
+  },
+  {
+   "pan": 0.2,
+   "speaker": "gardien",
+   "text": "Les gens croient qu'on reste collé à une vitre à regarder les vagues. En vrai, on vérifie des petites choses. Les volets. La réserve d'eau. Le café qui tiédit.",
+   "tone": "factuel, un peu sec",
+   "type": "line"
+  },
+  {
+   "pan": 0.2,
+   "speaker": "gardien",
+   "text": "Une nuit de gros temps, ma tasse en émail a glissé sur la table. Deux millimètres par deux millimètres. Juste avec la pierre qui vibre. Je l'ai rattrapée avant le bord. Puis j'ai posé ma main dessus.",
+   "tone": "confidentiel, mesuré",
+   "type": "line"
+  },
+  {
+   "fade_s": 2,
+   "sound": "rain",
+   "type": "ambience_start",
+   "volume": 0.12
+  },
+  {
+   "seconds": 1,
+   "type": "silence"
+  },
+  {
+   "pan": -0.1,
+   "speaker": "narratrice",
+   "text": "Plus haut, dans la salle de veille, l'air sent la laine humide et la graisse chaude. La pluie ne tombe pas. Elle claque à plat contre le verre, mêlée au sel.",
+   "tone": "posée, descriptive",
+   "type": "line"
+  },
+  {
+   "fade_s": 3.5,
+   "sound": "music_tension",
+   "type": "music_start",
+   "volume": 0.1
+  },
+  {
+   "pan": 0.2,
+   "speaker": "gardien",
+   "text": "Ce qui surprend, c'est pas le bruit. Le bruit, au bout de deux heures, on le range dans un coin de la tête. Non. C'est les deux secondes après un gros coup.",
+   "tone": "grave, plus lent",
+   "type": "line"
+  },
+  {
+   "pan": -0.25,
+   "sound": "thunder",
+   "type": "sfx",
+   "volume": 0.42
+  },
+  {
+   "seconds": 1.8,
+   "type": "silence"
+  },
+  {
+   "pan": 0.2,
+   "speaker": "gardien",
+   "text": "Quand la mer tape tout en bas, la tour bouge. Pas beaucoup. Juste assez pour que tes genoux plient d'un rien. Et puis tout retombe. Tu comptes jusqu'à trois. Tu vérifies si le feu tourne encore.",
+   "tone": "bas, précis, presque chuchoté",
+   "type": "line"
+  },
+  {
+   "pan": 0.15,
+   "sound": "foghorn",
+   "type": "sfx",
+   "volume": 0.36
+  },
+  {
+   "seconds": 1.6,
+   "type": "silence"
+  },
+  {
+   "pan": -0.1,
+   "speaker": "narratrice",
+   "text": "Bernard ne parle jamais de peur. Il parle de fatigue. De cette drôle de faim qui arrive vers quatre heures du matin, quand il n'y a plus rien à faire qu'attendre.",
+   "tone": "sobre, tendre",
+   "type": "line"
+  },
+  {
+   "fade_s": 2.5,
+   "sound": "music_tension",
+   "type": "music_stop"
+  },
+  {
+   "fade_s": 3,
+   "sound": "rain",
+   "type": "ambience_stop"
+  },
+  {
+   "pan": 0.15,
+   "sound": "footsteps",
+   "type": "sfx",
+   "volume": 0.26
+  },
+  {
+   "seconds": 1,
+   "type": "silence"
+  },
+  {
+   "pan": 0.2,
+   "speaker": "gardien",
+   "text": "Je descendais manger un morceau de pain sec. Je posais la main sur le mur intérieur. Froid. Trempé par endroits. Mais il était là. Et au fond, c'est tout ce que je lui demandais.",
+   "tone": "apaisé, sincère",
+   "type": "line"
+  },
+  {
+   "fade_s": 4,
+   "sound": "music_calm",
+   "type": "music_start",
+   "volume": 0.09
+  },
+  {
+   "seconds": 1.2,
+   "type": "silence"
+  },
+  {
+   "pan": -0.1,
+   "speaker": "narratrice",
+   "text": "Au petit jour, la houle baisse d'un cran. Rien n'est arrangé, mais la porte s'ouvre enfin. Sur les marches, il reste seulement de l'écume blanche, et une odeur de métal mouillé.",
+   "tone": "calme, suspendue",
+   "type": "line"
+  },
+  {
+   "fade_s": 2,
+   "sound": "clock_tick",
+   "type": "ambience_stop"
+  },
+  {
+   "seconds": 1.5,
+   "type": "silence"
+  },
+  {
+   "fade_s": 4,
+   "sound": "wind",
+   "type": "ambience_stop"
+  },
+  {
+   "fade_s": 4.5,
+   "sound": "sea_waves",
+   "type": "ambience_stop"
+  },
+  {
+   "fade_s": 4,
+   "sound": "music_calm",
+   "type": "music_stop"
+  }
+ ],
+ "speakers": [
+  {
+   "id": "narratrice",
+   "name": "Hélène",
+   "role": "Narratrice",
+   "voice_description": "Voix féminine posée, grave et proche du micro, débit lent et naturel, sans emphase radio, timbre mat et chaleureux."
+  },
+  {
+   "id": "gardien",
+   "name": "Bernard",
+   "role": "Ancien gardien de phare (personnage fictif)",
+   "voice_description": "Voix masculine d'une soixantaine d'années, légèrement rocailleuse, calme et terre-à-terre, petites respirations naturelles, accent neutre."
+  }
+ ],
+ "title": "Avant le jour, sur le caillou"
+}
