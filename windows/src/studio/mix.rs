@@ -1133,13 +1133,14 @@ fn seconds_to_frames(seconds: f32, min_s: f32, max_s: f32) -> usize {
     (s as f64 * MIX_SAMPLE_RATE as f64).round() as usize
 }
 
+/// `ranges` est trié et sans recouvrement (les répliques se suivent) : recherche dichotomique,
+/// car cette fonction est appelée pour chaque échantillon.
 fn is_voice_active(ranges: &[(usize, usize)], frame: usize) -> f32 {
-    for &(s, e) in ranges {
-        if frame >= s && frame < e {
-            return 1.0;
-        }
+    let next = ranges.partition_point(|&(_, end)| end <= frame);
+    match ranges.get(next) {
+        Some(&(start, _)) if start <= frame => 1.0,
+        _ => 0.0,
     }
-    0.0
 }
 
 struct MovingAverageSmoother {
