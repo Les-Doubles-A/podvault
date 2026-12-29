@@ -2246,7 +2246,8 @@ fn suggested_participant_pan(index: usize, total: usize) -> f32 {
 fn factual_discipline_block(prepared: &PreparedSources) -> String {
     let mut out = String::from(
         "RIGUEUR FACTUELLE :\n\
-- N'invente aucun fait, événement, nom, statistique ni citation : ce qui ne figure pas dans les sources ne doit pas être affirmé comme un fait établi.\n",
+- N'invente aucun fait, événement, nom, statistique ni citation : ce qui ne figure pas dans les sources ne doit pas être affirmé comme un fait établi.\n\
+- Si une information manque, n'en parle pas : les participants ne commentent jamais les sources, leurs lacunes ni ce qui « reste à préciser ». Exception : une incertitude que les sources signalent elles-mêmes.\n",
     );
     if prepared.has_topic_source() {
         if prepared.has_documentary_source() {

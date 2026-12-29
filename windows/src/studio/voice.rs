@@ -3208,6 +3208,25 @@ for raw in sys.stdin:
         engine.shutdown().unwrap();
     }
 
+    /// Installation réelle dans `PODVAULT_TEST_OUT` (environ 7 Go, plus les modèles s'ils manquent).
+    #[test]
+    #[ignore = "Installation réelle : réseau, plusieurs gigaoctets et carte NVIDIA"]
+    fn real_install_in_test_folder() {
+        let root = PathBuf::from(std::env::var_os("PODVAULT_TEST_OUT").unwrap()).join("moteur");
+        let started = Instant::now();
+        let mut last = String::new();
+        install_voice_engine(&root, &AtomicBool::new(false), &mut |p| {
+            let line = format!("{p:?}");
+            if line != last {
+                println!("{:>4}s {line}", started.elapsed().as_secs());
+                last = line;
+            }
+        })
+        .unwrap();
+        let state = check_install_state_with_env(&root, None);
+        assert!(matches!(state, InstallState::Ready { .. }), "{state:?}");
+    }
+
     #[test]
     fn stderr_keeps_being_read_after_non_utf8_bytes() {
         let tail = Mutex::new(VecDeque::new());
