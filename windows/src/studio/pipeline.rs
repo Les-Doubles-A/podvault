@@ -966,6 +966,9 @@ impl StudioPipeline {
         )?;
 
         // 10. Mise à jour finale de l'épisode Studio.
+        if let Some(old) = owned_audio.filter(|old| !paths_equivalent(old, &final_plan.mp3_path)) {
+            remove_replaced_studio_files(&old);
+        }
         ep.title = episode_title;
         ep.audio_path = Some(final_plan.mp3_path.to_string_lossy().to_string());
         ep.library_episode_id = Some(lib_ep_id);
@@ -1821,6 +1824,21 @@ fn finalize_atomic_mp3_move(
         "Impossible de créer le fichier MP3 sans écraser un fichier existant dans « {} ».",
         project_dir.display()
     )))
+}
+
+/// Après un changement de titre ou de dossier, retire l'ancienne version de l'épisode, qu'un scan
+/// ajouterait sinon en double. Ne touche qu'à un MP3 portant encore la marque du Studio.
+fn remove_replaced_studio_files(old_mp3: &Path) {
+    use lofty::file::TaggedFileExt;
+    let is_ours = Probe::open(old_mp3)
+        .ok()
+        .and_then(|p| p.read().ok())
+        .and_then(|f| f.primary_tag().and_then(|t| t.comment().map(|c| c == STUDIO_COMMENT_TAG)))
+        .unwrap_or(false);
+    if is_ours && fs::remove_file(old_mp3).is_ok() {
+        let _ = fs::remove_file(sibling_with_suffix(old_mp3, ".txt"));
+        let _ = fs::remove_file(chapters_path_for_audio(old_mp3));
+    }
 }
 
 fn atomic_write_bytes_to_path(target: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -3606,6 +3624,84 @@ mod tests {
         let ep2 = service.get_episode(ep_id).unwrap().unwrap();
         assert_eq!(PathBuf::from(ep2.audio_path.as_deref().unwrap()), own_path);
         assert!(!project_dir.join("01 - Premier Épisode (3).mp3").exists());
+
+        // Nouveau titre : l'ancienne version du Studio disparaît, le fichier étranger reste.
+        let renamed = EpisodeScript { title: "Nouveau titre".into(), ..script };
+        service.save_episode_script(ep_id, &renamed).unwrap();
+        let j3 = service.start_synthesize_audio(project.id, Some(ep_id)).unwrap();
+        service.wait_for_job(j3.id, Duration::from_secs(10)).unwrap();
+        assert!(project_dir.join("01 - Nouveau titre.mp3").is_file());
+        assert!(!own_path.exists());
+        assert!(!transcript_path_for_audio(&own_path).exists());
+        assert!(!chapters_path_for_audio(&own_path).exists());
+        assert_eq!(fs::read(&foreign_mp3).unwrap(), b"FICHIER_ETRANGER_INTACT");
+    }
+
+    /// Bout en bout réel : série de deux épisodes d'une minute, pause puis reprise.
+    /// Données dans `PODVAULT_TEST_OUT`, moteur de voix dans `PODVAULT_VOICE_PYTHON`.
+    #[test]
+    #[ignore = "Appels réels à agy et à la carte graphique, plusieurs minutes"]
+    fn real_end_to_end_series_with_pause_and_resume() {
+        let dir = PathBuf::from(std::env::var_os("PODVAULT_TEST_OUT").expect("PODVAULT_TEST_OUT"));
+        let prefs = Preferences {
+            studio_output_dir: Some(dir.join("sortie").to_string_lossy().to_string()),
+            ..Preferences::default()
+        };
+        let paths = StudioPipelinePaths::for_data_dir(&dir);
+        drop(Database::open(&paths.db_path).unwrap());
+        let service = StudioService::new_production(paths, &prefs).unwrap();
+        let settings = ProjectSettings {
+            target_minutes: 1,
+            episode_count: 2,
+            ..ProjectSettings::default()
+        };
+        let project = service
+            .create_project("Les abeilles".into(), String::new(), settings)
+            .unwrap();
+        let source = crate::studio::sources::from_pasted_text(
+            "Les abeilles",
+            "Une colonie d'abeilles domestiques compte une reine, des ouvrières et des faux-bourdons. \
+             Les ouvrières changent de tâche avec l'âge : nettoyage, soin des larves, construction, \
+             garde, puis butinage. Pour indiquer une source de nourriture, la butineuse danse sur les \
+             rayons : l'angle de la danse donne la direction par rapport au soleil, sa durée la \
+             distance. En butinant, les abeilles transportent du pollen et participent à la \
+             reproduction de nombreuses plantes à fleurs.",
+        )
+        .unwrap();
+        service.insert_prepared_source(project.id, source).unwrap();
+        let start = Instant::now();
+        let job = service.start_full_pipeline(project.id, None).unwrap();
+        let (mut paused, mut last) = (false, String::new());
+        let done = loop {
+            std::thread::sleep(Duration::from_millis(300));
+            let j = service.get_job(job.id).unwrap().unwrap();
+            let line = format!("{:?} {} {}/{}", j.status, j.current_step, j.progress_done, j.progress_total);
+            if line != last {
+                println!("{:>4}s {line}", start.elapsed().as_secs());
+                last = line;
+            }
+            match j.status {
+                JobStatus::Running if !paused && j.current_step.contains("Synthèse") => {
+                    std::thread::sleep(Duration::from_secs(4));
+                    paused = service.pause_job(job.id).unwrap();
+                }
+                JobStatus::Paused => {
+                    assert!(service.resume_job(job.id).unwrap());
+                }
+                JobStatus::Done | JobStatus::Failed | JobStatus::Cancelled => break j,
+                _ => {}
+            }
+            assert!(start.elapsed() < Duration::from_secs(1500), "trop long");
+        };
+        assert_eq!(done.status, JobStatus::Done, "{:?}", done.error);
+        assert!(paused);
+        for ep in service.list_episodes(project.id).unwrap() {
+            let audio = PathBuf::from(ep.audio_path.unwrap());
+            println!("{} | {} | {:?}", audio.display(), ep.title, read_episode_chapters(&audio));
+            assert!(audio.is_file() && transcript_path_for_audio(&audio).is_file());
+            assert_eq!(ep.status, StudioEpisodeStatus::Ready);
+            assert!(ep.library_episode_id.is_some());
+        }
     }
 
     #[test]

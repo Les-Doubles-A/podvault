@@ -214,7 +214,6 @@ impl PodVaultApp {
             match svc.snapshot() {
                 Ok(snap) => {
                     self.studio_ui.snapshot = snap;
-                    self.studio_ui.audio_cache_bytes = svc.audio_cache_size_bytes();
                     self.studio_ui.last_refresh = Instant::now();
                 }
                 Err(err) => self.show_toast(err, true),
@@ -577,6 +576,10 @@ impl PodVaultApp {
             need_library_reload = true;
         }
         if need_library_reload {
+            // Parcours de fichiers : seulement en fin de tâche, jamais à chaque rafraîchissement.
+            if let Some(svc) = &self.studio {
+                self.studio_ui.audio_cache_bytes = svc.audio_cache_size_bytes();
+            }
             self.reload_data();
         }
         if need_studio_refresh {
